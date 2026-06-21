@@ -8,7 +8,7 @@
 import sqlite3
 from datetime import date
 from typing import Optional
-
+from daily_stats import DailyStatsManager
 
 class PointsManager:
     """
@@ -33,6 +33,7 @@ class PointsManager:
         so everything lives in one file (tasks.db).
         """
         self.connection = connection
+        self.daily_stats = DailyStatsManager(connection)
         self._create_tables()
 
     def _create_tables(self) -> None:
@@ -78,6 +79,7 @@ class PointsManager:
             "UPDATE score SET total = total + ? WHERE id = 1;", (points,)
         )
         self.connection.commit()
+        self.daily_stats.add_points_today(points)
 
     def apply_midnight_penalties(self) -> int:
         """
@@ -111,6 +113,7 @@ class PointsManager:
                     "INSERT INTO penalty_log (task_id, penalty_date) VALUES (?, ?);",
                     (task_id, today_str)
                 )
+                self.daily_stats.add_points_today(-points)
                 penalized_count += 1
 
         self.connection.commit()

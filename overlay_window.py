@@ -10,7 +10,9 @@
 #   - QTimer           : Fires a signal every N milliseconds.
 #   - QVBoxLayout      : Stacks widgets vertically.
 # ─────────────────────────────────────────────────────────────
+
 from __future__ import annotations
+from typing import List, Tuple
 from PyQt6.QtCore import (
     Qt, QTimer, QPoint, QRect, QRectF,
     QPropertyAnimation, QEasingCurve
@@ -46,7 +48,7 @@ from models import Task
 
 
 # ── Palette ───────────────────────────────────────────────────
-# Every color is defined once here so changing the theme is easy.
+#Every color is defined once here so changing the theme is easy.
 EMERALD       = QColor(80, 200, 120)       # Primary accent — Slytherin green
 EMERALD_DIM   = QColor(80, 200, 120, 100)  # Translucent version for glows
 EMERALD_GLOW  = QColor(80, 200, 120, 30)   # Very faint glow behind panel
@@ -72,14 +74,14 @@ class OverlayWindow(QWidget):
     """
 
     PANEL_WIDTH  = 400   # px — fixed width of the overlay panel
-    PANEL_HEIGHT = 500   # px — fixed height (auto-adjusts with content)
+    PANEL_HEIGHT = 700   # px — fixed height (auto-adjusts with content)
     MARGIN       = 20    # px — gap from screen edge
 
     def __init__(self, db: DatabaseManager) -> None:
         super().__init__()
         self.db = db
         self.points = PointsManager(db.connection)   # shares the same SQLite connection
-
+        self.stats_popup = None
         # Tracks the last date we checked for midnight penalties,
         # so we only run the penalty check once per day rollover
         self._last_checked_date = date.today()
@@ -174,19 +176,39 @@ class OverlayWindow(QWidget):
         )
         self.lbl_time.setAlignment(Qt.AlignmentFlag.AlignCenter)
         outer.addWidget(self.lbl_time)
+
         # ── Points Row ─────────────────────────────────────
         row_points = QHBoxLayout()
         lbl_points_caption = self._make_label("Points", 9, TEXT_SECONDARY)
         self.lbl_points = self._make_label("0", 11, EMERALD, bold=True)
         self.lbl_points.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.btn_stats = QPushButton("📊")
+        self.btn_stats.setFixedSize(22, 20)
+        self.btn_stats.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_stats.setStyleSheet("""
+            QPushButton {
+                background: transparent;
+                border: none;
+                font-size: 11pt;
+            }
+            QPushButton:hover {
+                background: rgba(80, 200, 120, 40);
+                border-radius: 4px;
+            }
+        """)
+        self.btn_stats.clicked.connect(self._open_stats_popup)
+
         row_points.addWidget(lbl_points_caption)
+        row_points.addStretch()
         row_points.addWidget(self.lbl_points)
+        row_points.addWidget(self.btn_stats)
         outer.addLayout(row_points)
 
         # Row: "Day Progress" label + percentage
         row_progress_label = QHBoxLayout()
-        self.lbl_progress_text = self._make_label("Day Progress", 9, TEXT_SECONDARY)
-        self.lbl_progress_pct  = self._make_label("0%", 9, EMERALD, bold=True)
+        self.lbl_progress_text = self._make_label("Day Progress", 11, TEXT_SECONDARY)
+        self.lbl_progress_pct  = self._make_label("0%", 11, EMERALD, bold=True)
         self.lbl_progress_pct.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row_progress_label.addWidget(self.lbl_progress_text)
         row_progress_label.addWidget(self.lbl_progress_pct)
@@ -199,8 +221,8 @@ class OverlayWindow(QWidget):
 
         # Remaining time row
         row_remaining = QHBoxLayout()
-        lbl_rem_caption = self._make_label("Time Remaining", 9, TEXT_SECONDARY)
-        self.lbl_remaining = self._make_label("--h --m", 9, TEXT_PRIMARY, bold=True)
+        lbl_rem_caption = self._make_label("Time Remaining", 11, TEXT_SECONDARY)
+        self.lbl_remaining = self._make_label("--h --m", 11, TEXT_PRIMARY, bold=True)
         self.lbl_remaining.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row_remaining.addWidget(lbl_rem_caption)
         row_remaining.addWidget(self.lbl_remaining)
@@ -211,9 +233,9 @@ class OverlayWindow(QWidget):
         outer.addWidget(self._divider())
 
         row_tasks_header = QHBoxLayout()
-        lbl_tasks_header = self._make_label("⚡  Tasks", 10, EMERALD, bold=True)
+        lbl_tasks_header = self._make_label("⚡  Tasks", 12, EMERALD, bold=True)
         self.btn_add_task = QPushButton("+")
-        self.btn_add_task.setFixedSize(20, 20)
+        self.btn_add_task.setFixedSize(22, 22)
         self.btn_add_task.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_add_task.setStyleSheet(f"""
             QPushButton {{
@@ -235,12 +257,11 @@ class OverlayWindow(QWidget):
         outer.addLayout(row_tasks_header)
 
         # We store task label references so _refresh() can update them
-        # We store task label references so _refresh() can update them
         self._task_labels: List[QLabel] = []
         self._current_task_ids: List[int] = []   # tracks which task each label maps to
 
         for i in range(8):
-            lbl = self._make_label("", 9, TEXT_PRIMARY)
+            lbl = self._make_label("", 11, TEXT_PRIMARY)
             lbl.setWordWrap(True)
             lbl.setCursor(Qt.CursorShape.PointingHandCursor)   # shows it's clickable
             lbl.mousePressEvent = lambda event, index=i: self._on_task_clicked(index)
@@ -357,6 +378,14 @@ class OverlayWindow(QWidget):
         self._update_points_display()
 
         self._fade_out_and_delete(lbl, task_id)
+    def _open_stats_popup(self) -> None:
+        """
+        Opens the weekly bar chart popup window.
+        Fetches the last 7 days of net points fresh each time it's opened.
+        """
+        daily_data = self.points.daily_stats.get_last_n_days(7)
+        self.stats_popup = WeeklyStatsPopup(daily_data)
+        self.stats_popup.show()
 
     def _fade_out_and_delete(self, label: QLabel, task_id: int) -> None:
         """
@@ -592,3 +621,123 @@ class DayProgressBar(QWidget):
             painter.drawEllipse(tip_x - 2, 0, 5, h)
 
         painter.end()
+
+# ─────────────────────────────────────────────────────────────
+# POPUP WINDOW: Weekly Points Bar Chart
+# ─────────────────────────────────────────────────────────────
+
+class WeeklyStatsPopup(QWidget):
+    """
+    A standalone popup window showing the last 7 days of net points
+    as a simple custom-drawn bar chart. Opened by clicking a button
+    on the main overlay panel.
+    """
+
+    WIDTH  = 360
+    HEIGHT = 260
+
+    def __init__(self, daily_data: List[Tuple[str, int]]) -> None:
+        """
+        Args:
+            daily_data: List of (date_str, points) tuples, oldest → newest.
+                        Expected to come from DailyStatsManager.get_last_n_days().
+        """
+        super().__init__()
+        self.daily_data = daily_data
+
+        self.setWindowTitle("Weekly Points")
+        self.setFixedSize(self.WIDTH, self.HEIGHT)
+
+        # Normal popup behavior — has a title bar, can be closed/moved normally,
+        # stays on top of the main overlay but behaves like a regular dialog.
+        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
+        self.setStyleSheet(f"background-color: rgb(16, 22, 18);")
+
+    def paintEvent(self, event) -> None:
+        """Draws the bar chart manually using QPainter."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        # ── Layout constants ───────────────────────────────────
+        margin_left   = 40   # space for y-axis labels
+        margin_bottom = 40   # space for day labels
+        margin_top    = 30
+        margin_right  = 20
+
+        chart_w = self.WIDTH  - margin_left - margin_right
+        chart_h = self.HEIGHT - margin_top  - margin_bottom
+
+        values = [points for _, points in self.daily_data]
+        max_val = max(values + [10])   # avoid divide-by-zero, min scale of 10
+        min_val = min(values + [0])    # handle negative days
+
+        value_range = max_val - min_val if max_val != min_val else 1
+
+        # Zero line position (where the baseline sits if there are negatives)
+        zero_y = margin_top + chart_h * (max_val / value_range)
+
+        # ── Title ───────────────────────────────────────────────
+        painter.setPen(QPen(EMERALD))
+        title_font = QFont()
+        title_font.setPointSize(11)
+        title_font.setBold(True)
+        painter.setFont(title_font)
+        painter.drawText(margin_left, 20, "Last 7 Days")
+
+        # ── Zero baseline ──────────────────────────────────────
+        painter.setPen(QPen(QColor(80, 200, 120, 60), 1))
+        painter.drawLine(margin_left, int(zero_y), self.WIDTH - margin_right, int(zero_y))
+
+        # ── Bars ────────────────────────────────────────────────
+        bar_count = len(self.daily_data)
+        bar_slot_width = chart_w / bar_count
+        bar_width = bar_slot_width * 0.5
+
+        label_font = QFont()
+        label_font.setPointSize(8)
+        painter.setFont(label_font)
+
+        for i, (day_str, points) in enumerate(self.daily_data):
+            slot_x = margin_left + i * bar_slot_width
+            bar_x = slot_x + (bar_slot_width - bar_width) / 2
+
+            bar_height = abs(points) / value_range * chart_h
+
+            if points >= 0:
+                bar_y = zero_y - bar_height
+                color = EMERALD
+            else:
+                bar_y = zero_y
+                color = QColor(220, 90, 90)   # red for negative days
+
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(color))
+            painter.drawRoundedRect(
+                int(bar_x), int(bar_y), int(bar_width), int(max(bar_height, 1)), 3, 3
+            )
+
+            # Day label (e.g. "Mon") below the x-axis
+            painter.setPen(QPen(TEXT_SECONDARY))
+            weekday_label = self._format_day_label(day_str)
+            painter.drawText(
+                int(slot_x), int(self.HEIGHT - margin_bottom + 16),
+                int(bar_slot_width), 16,
+                Qt.AlignmentFlag.AlignCenter, weekday_label
+            )
+
+            # Value label above/below the bar
+            painter.setPen(QPen(TEXT_PRIMARY))
+            value_label_y = int(bar_y - 14) if points >= 0 else int(bar_y + bar_height + 4)
+            painter.drawText(
+                int(slot_x), value_label_y,
+                int(bar_slot_width), 14,
+                Qt.AlignmentFlag.AlignCenter, str(points)
+            )
+
+        painter.end()
+
+    @staticmethod
+    def _format_day_label(date_str: str) -> str:
+        """Converts '2026-06-21' into a short weekday label like 'Sat'."""
+        from datetime import datetime as dt
+        return dt.strptime(date_str, "%Y-%m-%d").strftime("%a")
