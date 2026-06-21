@@ -1,0 +1,594 @@
+# overlay_window.py
+# ─────────────────────────────────────────────────────────────
+# PURPOSE: Defines the main overlay window and all its widgets.
+# This is the visual heart of the application.
+#
+# Key PyQt6 concepts used here:
+#   - QWidget          : Base class for all windows/panels.
+#   - Qt.WindowType    : Flags that control window behavior.
+#   - QPainter         : Draws custom shapes (rounded rect, glow).
+#   - QTimer           : Fires a signal every N milliseconds.
+#   - QVBoxLayout      : Stacks widgets vertically.
+# ─────────────────────────────────────────────────────────────
+from __future__ import annotations
+from PyQt6.QtCore import (
+    Qt, QTimer, QPoint, QRect, QRectF,
+    QPropertyAnimation, QEasingCurve
+)
+from PyQt6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout,
+    QLabel, QApplication, QSizePolicy,
+    QLineEdit, QPushButton,
+    QGraphicsOpacityEffect
+)
+from points import PointsManager
+from datetime import datetime, date, time as dt_time
+import sys
+from datetime import datetime, time as dt_time
+from typing import List
+
+from PyQt6.QtCore import (
+    Qt, QTimer, QPoint, QRect,QRectF
+)
+from PyQt6.QtGui import (
+    QColor, QPainter, QPen, QBrush,
+    QLinearGradient, QFont, QPainterPath,
+    QFontDatabase
+)
+from PyQt6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout,
+    QLabel, QApplication, QSizePolicy,
+    QLineEdit, QPushButton
+)
+
+from database import DatabaseManager
+from models import Task
+
+
+# ── Palette ───────────────────────────────────────────────────
+# Every color is defined once here so changing the theme is easy.
+EMERALD       = QColor(80, 200, 120)       # Primary accent — Slytherin green
+EMERALD_DIM   = QColor(80, 200, 120, 100)  # Translucent version for glows
+EMERALD_GLOW  = QColor(80, 200, 120, 30)   # Very faint glow behind panel
+BG_PANEL      = QColor(12, 18, 14, 210)    # Near-black dark green tint, semi-transparent
+BG_INNER      = QColor(20, 30, 22, 180)    # Slightly lighter inner sections
+TEXT_PRIMARY   = QColor(220, 255, 230)     # Soft white-green for main text
+TEXT_SECONDARY = QColor(140, 180, 150)     # Muted green for labels
+BORDER_COLOR   = QColor(80, 200, 120, 60)  # Faint emerald border
+PROGRESS_BG    = QColor(30, 45, 35, 200)   # Progress bar track
+
+
+class OverlayWindow(QWidget):
+    """
+    The main transparent overlay widget.
+
+    Behavior:
+      - Frameless (no title bar, no system borders).
+      - Transparent window background (the panel is drawn manually).
+      - Always on top of the desktop, but below normal windows.
+      - Does NOT appear in the taskbar.
+      - Positioned in the bottom-right corner.
+      - Draggable so you can reposition during development.
+    """
+
+    PANEL_WIDTH  = 400   # px — fixed width of the overlay panel
+    PANEL_HEIGHT = 500   # px — fixed height (auto-adjusts with content)
+    MARGIN       = 20    # px — gap from screen edge
+
+    def __init__(self, db: DatabaseManager) -> None:
+        super().__init__()
+        self.db = db
+        self.points = PointsManager(db.connection)   # shares the same SQLite connection
+
+        # Tracks the last date we checked for midnight penalties,
+        # so we only run the penalty check once per day rollover
+        self._last_checked_date = date.today()
+        # ── Track mouse position for drag-to-move ──────────────
+        self._drag_pos: QPoint | None = None
+
+        self._setup_window_flags()
+        self._setup_geometry()
+        self._build_ui()
+        self._start_timer()
+
+        # Initial data load
+        self._refresh()
+
+    def _update_points_display(self) -> None:
+        """Refreshes the points label with the current total."""
+        total = self.points.get_total()
+        self.lbl_points.setText(str(total))
+        # Optional: color feedback — green if positive, dim red if negative
+        color = EMERALD if total >= 0 else QColor(220, 90, 90)
+        self.lbl_points.setStyleSheet(
+            f"color: rgba({color.red()},{color.green()},{color.blue()},{color.alpha()});"
+            f"font-size: 11pt; font-weight: bold; background: transparent;"
+        )
+    # ─────────────────────────────────────────────────────────
+    # WINDOW CONFIGURATION
+    # ─────────────────────────────────────────────────────────
+
+    def _setup_window_flags(self) -> None:
+        """
+        Configures window behavior flags.
+
+        Flag breakdown:
+          FramelessWindowHint  → removes title bar and system borders
+          WindowStaysOnTopHint → keeps overlay above the desktop icon layer
+          Tool                 → hides window from the taskbar (Windows-specific)
+          WindowTransparentForInput (NOT set) → we still want mouse events
+          WA_TranslucentBackground → makes the Qt window itself transparent
+                                     so we can draw our custom panel shape
+        """
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint 
+            #Qt.WindowType.WindowStaysOnTopHint |
+            #Qt.WindowType.Tool                  # Hides from taskbar on Windows
+        )
+        # This attribute tells Qt: "the window background is transparent;
+        # I'll draw everything myself in paintEvent."
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+    def _setup_geometry(self) -> None:
+        """Positions the window in the bottom-right corner of the primary screen."""
+        screen = QApplication.primaryScreen()
+        screen_rect = screen.availableGeometry()  # excludes taskbar area
+
+        x = screen_rect.right()  - self.PANEL_WIDTH  - self.MARGIN
+        y = screen_rect.bottom() - self.PANEL_HEIGHT - self.MARGIN
+
+        self.setGeometry(x, y, self.PANEL_WIDTH, self.PANEL_HEIGHT)
+        self.setFixedSize(self.PANEL_WIDTH, self.PANEL_HEIGHT)
+
+    # ─────────────────────────────────────────────────────────
+    # UI CONSTRUCTION
+    # ─────────────────────────────────────────────────────────
+
+    def _build_ui(self) -> None:
+        """
+        Constructs all child widgets and lays them out.
+        The layout is: outer padding → VBox → sections stacked top to bottom.
+        """
+        # Outer layout provides internal padding inside the rounded panel
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(18, 16, 18, 16)
+        outer.setSpacing(10)
+
+        # ── Header ──────────────────────────────────────────
+        self.lbl_header = self._make_label(
+            "⬡  Today's Quest",
+            font_size=16,
+            color=EMERALD,
+            bold=True
+        )
+        outer.addWidget(self.lbl_header)
+
+        # ── Time Section ────────────────────────────────────
+        outer.addWidget(self._divider())
+
+        self.lbl_time = self._make_label(
+            "--:--",
+            font_size=26,
+            color=TEXT_PRIMARY,
+            bold=True
+        )
+        self.lbl_time.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        outer.addWidget(self.lbl_time)
+        # ── Points Row ─────────────────────────────────────
+        row_points = QHBoxLayout()
+        lbl_points_caption = self._make_label("Points", 9, TEXT_SECONDARY)
+        self.lbl_points = self._make_label("0", 11, EMERALD, bold=True)
+        self.lbl_points.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        row_points.addWidget(lbl_points_caption)
+        row_points.addWidget(self.lbl_points)
+        outer.addLayout(row_points)
+
+        # Row: "Day Progress" label + percentage
+        row_progress_label = QHBoxLayout()
+        self.lbl_progress_text = self._make_label("Day Progress", 9, TEXT_SECONDARY)
+        self.lbl_progress_pct  = self._make_label("0%", 9, EMERALD, bold=True)
+        self.lbl_progress_pct.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        row_progress_label.addWidget(self.lbl_progress_text)
+        row_progress_label.addWidget(self.lbl_progress_pct)
+        outer.addLayout(row_progress_label)
+
+        # Custom progress bar (we draw it in a subclass widget)
+        self.progress_bar = DayProgressBar(self)
+        self.progress_bar.setFixedHeight(8)
+        outer.addWidget(self.progress_bar)
+
+        # Remaining time row
+        row_remaining = QHBoxLayout()
+        lbl_rem_caption = self._make_label("Time Remaining", 9, TEXT_SECONDARY)
+        self.lbl_remaining = self._make_label("--h --m", 9, TEXT_PRIMARY, bold=True)
+        self.lbl_remaining.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        row_remaining.addWidget(lbl_rem_caption)
+        row_remaining.addWidget(self.lbl_remaining)
+        outer.addLayout(row_remaining)
+
+        # ── Tasks Section ────────────────────────────────────
+        # ── Tasks Section ────────────────────────────────────
+        outer.addWidget(self._divider())
+
+        row_tasks_header = QHBoxLayout()
+        lbl_tasks_header = self._make_label("⚡  Tasks", 10, EMERALD, bold=True)
+        self.btn_add_task = QPushButton("+")
+        self.btn_add_task.setFixedSize(20, 20)
+        self.btn_add_task.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_add_task.setStyleSheet(f"""
+            QPushButton {{
+                color: rgb(220, 255, 230);
+                background: rgba(80, 200, 120, 40);
+                border: 1px solid rgba(80, 200, 120, 100);
+                border-radius: 10px;
+                font-weight: bold;
+                font-size: 12pt;
+            }}
+            QPushButton:hover {{
+                background: rgba(80, 200, 120, 80);
+            }}
+        """)
+        self.btn_add_task.clicked.connect(self._toggle_add_input)
+        row_tasks_header.addWidget(lbl_tasks_header)
+        row_tasks_header.addStretch()
+        row_tasks_header.addWidget(self.btn_add_task)
+        outer.addLayout(row_tasks_header)
+
+        # We store task label references so _refresh() can update them
+        # We store task label references so _refresh() can update them
+        self._task_labels: List[QLabel] = []
+        self._current_task_ids: List[int] = []   # tracks which task each label maps to
+
+        for i in range(8):
+            lbl = self._make_label("", 9, TEXT_PRIMARY)
+            lbl.setWordWrap(True)
+            lbl.setCursor(Qt.CursorShape.PointingHandCursor)   # shows it's clickable
+            lbl.mousePressEvent = lambda event, index=i: self._on_task_clicked(index)
+            self._task_labels.append(lbl)
+            outer.addWidget(lbl)
+
+        # ── New Task Input (hidden by default) ────────────────
+        self.input_new_task = QLineEdit()
+        self.input_new_task.setPlaceholderText("Type task, press Enter...")
+        self.input_new_task.setStyleSheet("""
+            QLineEdit {
+                color: rgb(220, 255, 230);
+                background: rgba(20, 30, 22, 200);
+                border: 1px solid rgba(80, 200, 120, 80);
+                border-radius: 6px;
+                padding: 4px 8px;
+                font-size: 9pt;
+            }
+        """)
+        self.input_new_task.setVisible(False)   # hidden until "+" is clicked
+        self.input_new_task.returnPressed.connect(self._submit_new_task)
+        outer.addWidget(self.input_new_task)
+
+        # Spacer pushes everything up if there's leftover space
+        outer.addStretch()
+
+        # ── Footer ───────────────────────────────────────────
+        self.lbl_footer = self._make_label(
+            "▸ Press Ctrl+Q to quit",
+            font_size=7,
+            color=QColor(80, 120, 90, 160)
+        )
+        self.lbl_footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        outer.addWidget(self.lbl_footer)
+
+    # ─────────────────────────────────────────────────────────
+    # DATA REFRESH  (called every 60 seconds by QTimer)
+    # ─────────────────────────────────────────────────────────
+
+    def _refresh(self) -> None:
+        """
+        Re-reads the clock and database, then updates all labels.
+        This is the single update point — easy to extend later.
+        """
+        now = datetime.now()
+        today = now.date()
+
+        if today != self._last_checked_date:
+            self.points.apply_midnight_penalties()
+            self._last_checked_date = today
+
+        # ── Current time display ─────────────────────────────
+        self.lbl_time.setText(now.strftime("%H:%M"))
+
+        # ── Day progress calculation ─────────────────────────
+        # Total seconds in a day = 86400
+        seconds_elapsed = (now.hour * 3600) + (now.minute * 60) + now.second
+        pct = seconds_elapsed / 86400.0
+        pct_display = int(pct * 100)
+
+        self.lbl_progress_pct.setText(f"{pct_display}%")
+        self.progress_bar.set_progress(pct)   # float 0.0–1.0
+
+        # ── Remaining time ───────────────────────────────────
+        seconds_remaining = 86400 - seconds_elapsed
+        hours_left   = seconds_remaining // 3600
+        minutes_left = (seconds_remaining % 3600) // 60
+        self.lbl_remaining.setText(f"{hours_left}h {minutes_left:02d}m")
+
+        # ── Tasks ─────────────────────────────────────────────
+        # ── Tasks ─────────────────────────────────────────────
+        tasks = self.db.get_top_tasks(limit=7)
+        self._current_task_ids = [t.id for t in tasks]
+        self._current_task_priorities = [t.priority for t in tasks]
+        # Clear any leftover fade effects before repopulating
+        for lbl in self._task_labels:
+            lbl.setGraphicsEffect(None)
+        for i, lbl in enumerate(self._task_labels):
+            if i < len(tasks):
+                t = tasks[i]
+                dot = "🟢" if t.priority == 1 else "🟡" if t.priority == 2 else "🔵"
+                text = f"{t.status_icon()}  {t.title}  {dot}"
+                lbl.setText(text)
+                color = TEXT_SECONDARY if t.completed else TEXT_PRIMARY
+                lbl.setStyleSheet(
+                    f"color: rgba({color.red()},{color.green()},{color.blue()},{color.alpha()});"
+                    f"font-size: 9pt; background: transparent;"
+                )
+            else:
+                lbl.setText("")
+        self._update_points_display()
+
+    # ─────────────────────────────────────────────────────────
+    # TIMER
+    # ─────────────────────────────────────────────────────────
+    def _on_task_clicked(self, index: int) -> None:
+        """
+        Called when the user clicks a task label.
+        Awards points based on priority, then fades out and deletes the task.
+        """
+        if index >= len(self._current_task_ids):
+            return
+
+        task_id = self._current_task_ids[index]
+        task_priority = self._current_task_priorities[index]
+        lbl = self._task_labels[index]
+
+        if getattr(lbl, "_is_fading", False):
+            return
+        lbl._is_fading = True
+
+        # Award points immediately on click (before the fade finishes)
+        self.points.award_points(task_priority)
+        self._update_points_display()
+
+        self._fade_out_and_delete(lbl, task_id)
+
+    def _fade_out_and_delete(self, label: QLabel, task_id: int) -> None:
+        """
+        Animates a task label's opacity from 1.0 → 0.0 over 350ms,
+        then deletes the task from the database and refreshes the panel.
+        """
+        effect = QGraphicsOpacityEffect(label)
+        label.setGraphicsEffect(effect)
+
+        animation = QPropertyAnimation(effect, b"opacity")
+        animation.setDuration(350)              # milliseconds
+        animation.setStartValue(1.0)
+        animation.setEndValue(0.0)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        # Keep a reference so Python's garbage collector doesn't kill
+        # the animation mid-flight (Qt animations need to be held onto)
+        self._active_animation = animation
+
+        def on_finished() -> None:
+            self.db.delete_task(task_id)
+            label._is_fading = False
+            label.setGraphicsEffect(None)   # reset for reuse
+            self._refresh()
+
+        animation.finished.connect(on_finished)
+        animation.start()
+
+    def _toggle_add_input(self) -> None:
+        """Shows or hides the 'add task' text field when '+' is clicked."""
+        is_visible = self.input_new_task.isVisible()
+        self.input_new_task.setVisible(not is_visible)
+        if not is_visible:
+            self.input_new_task.setFocus()   # auto-focus so you can type immediately
+
+    def _submit_new_task(self) -> None:
+        """
+        Called when Enter is pressed in the new-task input field.
+
+        Supports two formats:
+          "Fix SHAP plots 1"   → title="Fix SHAP plots", priority=1
+          "Fix SHAP plots"     → title="Fix SHAP plots", priority=2 (default)
+
+        The priority must be the LAST token and exactly 1, 2, or 3.
+        """
+        raw_text = self.input_new_task.text().strip()
+        if not raw_text:
+            return
+
+        parts = raw_text.rsplit(" ", 1)   # split off the last word only
+
+        if len(parts) == 2 and parts[1] in ("1", "2", "3"):
+            title = parts[0].strip()
+            priority = int(parts[1])
+        else:
+            title = raw_text
+            priority = 2   # default to Medium if no priority given
+
+        if title:   # guard against empty title after stripping priority
+            self.db.add_task(title, priority)
+            self.input_new_task.clear()
+            self.input_new_task.setVisible(False)
+            self._refresh()
+
+    def _start_timer(self) -> None:
+        """
+        QTimer fires _refresh() every 60,000 ms (1 minute).
+        Using a QTimer instead of a thread keeps everything on
+        the main Qt thread — no thread-safety issues.
+        """
+        self.timer = QTimer(self)
+        self.timer.setInterval(60_000)       # 60 seconds
+        self.timer.timeout.connect(self._refresh)
+        self.timer.start()
+
+    # ─────────────────────────────────────────────────────────
+    # CUSTOM PAINTING  (the glassmorphism panel)
+    # ─────────────────────────────────────────────────────────
+
+    def paintEvent(self, event) -> None:
+        """
+        Qt calls this whenever the window needs to redraw itself.
+        We paint a rounded-rectangle panel with a glow border —
+        everything else is transparent.
+        """
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = QRectF(self.rect().adjusted(4, 4, -4, -4))  # 4px inset, as QRectF
+
+        # ── Outer glow ───────────────────────────────────────
+        glow_path = QPainterPath()
+        glow_path.addRoundedRect(rect.adjusted(-3, -3, 3, 3), 18.0, 18.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(EMERALD_GLOW))
+        painter.drawPath(glow_path)
+
+        # ── Main panel background ────────────────────────────
+        panel_path = QPainterPath()
+        panel_path.addRoundedRect(rect, 16.0, 16.0)
+        painter.setBrush(QBrush(BG_PANEL))
+        painter.drawPath(panel_path)
+
+        # ── Border ───────────────────────────────────────────
+        pen = QPen(BORDER_COLOR, 1.2)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(panel_path)
+
+        # ── Top accent line (the "Slytherin stripe") ─────────
+        accent_pen = QPen(EMERALD, 2)
+        painter.setPen(accent_pen)
+        painter.drawLine(
+            int(rect.x() + 16), int(rect.y()),
+            int(rect.x() + rect.width() - 16), int(rect.y())
+        )
+
+        painter.end()
+
+    # ─────────────────────────────────────────────────────────
+    # DRAG TO MOVE
+    # ─────────────────────────────────────────────────────────
+
+    def mousePressEvent(self, event) -> None:
+        """Records mouse position when user clicks the panel."""
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+
+    def mouseMoveEvent(self, event) -> None:
+        """Moves the window as the user drags."""
+        if self._drag_pos and event.buttons() == Qt.MouseButton.LeftButton:
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+
+    def mouseReleaseEvent(self, event) -> None:
+        """Clears drag state on mouse release."""
+        self._drag_pos = None
+
+    # ─────────────────────────────────────────────────────────
+    # HELPERS
+    # ─────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _make_label(
+        text: str,
+        font_size: int,
+        color: QColor,
+        bold: bool = False
+    ) -> QLabel:
+        """
+        Factory that creates a styled QLabel.
+        Using rgba() CSS so Qt respects the alpha channel.
+        """
+        lbl = QLabel(text)
+        weight = "bold" if bold else "normal"
+        lbl.setStyleSheet(
+            f"color: rgba({color.red()},{color.green()},{color.blue()},{color.alpha()});"
+            f"font-size: {font_size}pt;"
+            f"font-weight: {weight};"
+            f"background: transparent;"
+        )
+        lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        return lbl
+
+    @staticmethod
+    def _divider() -> QWidget:
+        """Creates a thin horizontal separator line."""
+        line = QWidget()
+        line.setFixedHeight(1)
+        line.setStyleSheet(f"background: rgba(80,200,120,50);")
+        return line
+
+
+# ─────────────────────────────────────────────────────────────
+# CUSTOM WIDGET: Day Progress Bar
+# ─────────────────────────────────────────────────────────────
+
+class DayProgressBar(QWidget):
+    """
+    A custom-drawn progress bar because Qt's default QProgressBar
+    is difficult to style consistently across platforms.
+
+    We draw:
+      - A rounded track (dark background).
+      - A filled portion in an emerald gradient.
+      - A tiny glowing tip at the fill edge.
+    """
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._progress: float = 0.0   # 0.0 to 1.0
+
+    def set_progress(self, value: float) -> None:
+        """
+        Updates the fill level.
+        Args:
+            value: Float between 0.0 (empty) and 1.0 (full).
+        """
+        self._progress = max(0.0, min(1.0, value))
+        self.update()
+       # triggers a repaint
+
+    
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        w, h = self.width(), self.height()
+        radius = h / 2
+
+        # Track (background)
+        track = QPainterPath()
+        track.addRoundedRect(0.0, 0.0, float(w), float(h), radius, radius)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(PROGRESS_BG))
+        painter.drawPath(track)
+
+        # Fill
+        fill_width = int(w * self._progress)
+        if fill_width > 0:
+            gradient = QLinearGradient(0, 0, fill_width, 0)
+            gradient.setColorAt(0.0, QColor(40, 140, 80))
+            gradient.setColorAt(1.0, EMERALD)
+
+            fill = QPainterPath()
+            fill.addRoundedRect(0.0, 0.0, float(fill_width), float(h), radius, radius)
+            painter.setBrush(QBrush(gradient))
+            painter.drawPath(fill)
+
+            # Glowing tip
+            tip_x = fill_width - 2
+            painter.setBrush(QBrush(QColor(160, 255, 190, 200)))
+            painter.drawEllipse(tip_x - 2, 0, 5, h)
+
+        painter.end()
