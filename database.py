@@ -63,17 +63,17 @@ class DatabaseManager:
         cursor = self.connection.execute("SELECT COUNT(*) FROM tasks;")
         count = cursor.fetchone()[0]
 
-        if count == 0:
-            sample_tasks = [
-                ("Feature Engineering", 1, 0),   # High priority, not done
-                ("Train LightGBM",      1, 0),   # High priority, not done
-                ("Portfolio Update",    2, 0),   # Medium priority, not done
-            ]
-            self.connection.executemany(
-                "INSERT INTO tasks (title, priority, completed) VALUES (?, ?, ?);",
-                sample_tasks
-            )
-            self.connection.commit()
+        # if count == 0:
+        #     sample_tasks = [
+        #         ("Feature Engineering", 1, 0),   # High priority, not done
+        #         ("Train LightGBM",      1, 0),   # High priority, not done
+        #         ("Portfolio Update",    2, 0),   # Medium priority, not done
+        #     ]
+        #     self.connection.executemany(
+        #         "INSERT INTO tasks (title, priority, completed) VALUES (?, ?, ?);",
+        #         sample_tasks
+        #     )
+        #     self.connection.commit()
 
     def get_top_tasks(self, limit: int = 3) -> List[Task]:
         """
