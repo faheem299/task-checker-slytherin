@@ -12,6 +12,8 @@
 # ─────────────────────────────────────────────────────────────
 
 from __future__ import annotations
+from ibadah import IbadahManager
+from ibadah_widget import IbadahSectionWidget
 from typing import List, Tuple
 from PyQt6.QtCore import (
     Qt, QTimer, QPoint, QRect, QRectF,
@@ -73,14 +75,15 @@ class OverlayWindow(QWidget):
       - Draggable so you can reposition during development.
     """
 
-    PANEL_WIDTH  = 400   # px — fixed width of the overlay panel
-    PANEL_HEIGHT = 700   # px — fixed height (auto-adjusts with content)
+    PANEL_WIDTH  = 600   # px — fixed width of the overlay panel
+    PANEL_HEIGHT = 900   # px — fixed height (auto-adjusts with content)
     MARGIN       = 20    # px — gap from screen edge
 
     def __init__(self, db: DatabaseManager) -> None:
         super().__init__()
         self.db = db
-        self.points = PointsManager(db.connection)   # shares the same SQLite connection
+        self.points = PointsManager(db.connection)
+        self.ibadah = IbadahManager(db.connection)   # shares the same SQLite connection
         self.stats_popup = None
         # Tracks the last date we checked for midnight penalties,
         # so we only run the penalty check once per day rollover
@@ -288,6 +291,18 @@ class OverlayWindow(QWidget):
         # Spacer pushes everything up if there's leftover space
         outer.addStretch()
 
+        # ── Ibadah Section ───────────────────────────────────
+        outer.addWidget(self._divider())
+
+        self.ibadah_section = IbadahSectionWidget(
+            ibadah_manager=self.ibadah,
+            points_manager=self.points,
+            daily_stats=self.points.daily_stats,
+            on_points_changed=self._update_points_display
+        )
+        outer.addWidget(self.ibadah_section)
+
+
         # ── Footer ───────────────────────────────────────────
         self.lbl_footer = self._make_label(
             "▸ Press Ctrl+Q to quit",
@@ -310,7 +325,20 @@ class OverlayWindow(QWidget):
         today = now.date()
 
         if today != self._last_checked_date:
+            # Task penalties
             self.points.apply_midnight_penalties()
+
+            # Ibadah penalties
+            ibadah_penalties = self.ibadah.apply_midnight_penalties()
+            for ibadah_id, points_amount in ibadah_penalties:
+                self.connection.execute(
+                    "UPDATE score SET total = total - ? WHERE id = 1;",
+                    (points_amount,)
+                )
+                self.points.daily_stats.add_points_today(-points_amount)
+            if ibadah_penalties:
+                self.db.connection.commit()
+
             self._last_checked_date = today
 
         # ── Current time display ─────────────────────────────
@@ -352,6 +380,7 @@ class OverlayWindow(QWidget):
                 )
             else:
                 lbl.setText("")
+        self.ibadah_section.refresh()
         self._update_points_display()
 
     # ─────────────────────────────────────────────────────────
