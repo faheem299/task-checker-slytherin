@@ -12,6 +12,7 @@
 # ─────────────────────────────────────────────────────────────
 
 from __future__ import annotations
+from task_timer_widget import TaskTimerRow
 from ibadah import IbadahManager
 from ibadah_widget import IbadahSectionWidget
 from typing import List, Tuple
@@ -97,7 +98,7 @@ class OverlayWindow(QWidget):
         self._start_timer()
 
         # Initial data load
-        self._refresh()
+        QTimer.singleShot(100, self._refresh)
 
     def _update_points_display(self) -> None:
         """Refreshes the points label with the current total."""
@@ -219,7 +220,12 @@ class OverlayWindow(QWidget):
 
         # Custom progress bar (we draw it in a subclass widget)
         self.progress_bar = DayProgressBar(self)
-        self.progress_bar.setFixedHeight(8)
+        self.progress_bar.setFixedHeight(10)
+        self.progress_bar.setMinimumWidth(200)
+        self.progress_bar.setSizePolicy(
+    QSizePolicy.Policy.Expanding,
+    QSizePolicy.Policy.Fixed
+        )
         outer.addWidget(self.progress_bar)
 
         # Remaining time row
@@ -260,16 +266,18 @@ class OverlayWindow(QWidget):
         outer.addLayout(row_tasks_header)
 
         # We store task label references so _refresh() can update them
-        self._task_labels: List[QLabel] = []
-        self._current_task_ids: List[int] = []   # tracks which task each label maps to
+        # Three TaskTimerRow widgets replace the plain QLabels
+        self._task_rows: List[TaskTimerRow] = []
+        self._current_tasks: List[Task] = []
 
-        for i in range(8):
-            lbl = self._make_label("", 11, TEXT_PRIMARY)
-            lbl.setWordWrap(True)
-            lbl.setCursor(Qt.CursorShape.PointingHandCursor)   # shows it's clickable
-            lbl.mousePressEvent = lambda event, index=i: self._on_task_clicked(index)
-            self._task_labels.append(lbl)
-            outer.addWidget(lbl)
+        for _ in range(10):
+            row = TaskTimerRow(
+                on_click    = self._on_task_completed,
+                on_set_time = self._on_set_task_time,
+                on_penalty  = self._on_timer_penalty
+            )
+            self._task_rows.append(row)
+            outer.addWidget(row)
 
         # ── New Task Input (hidden by default) ────────────────
         self.input_new_task = QLineEdit()
@@ -317,96 +325,113 @@ class OverlayWindow(QWidget):
     # ─────────────────────────────────────────────────────────
 
     def _refresh(self) -> None:
-        """
-        Re-reads the clock and database, then updates all labels.
-        This is the single update point — easy to extend later.
-        """
-        now = datetime.now()
-        today = now.date()
+        try:
+            now = datetime.now()
+            today = now.date()
 
-        if today != self._last_checked_date:
-            # Task penalties
-            self.points.apply_midnight_penalties()
+        # ── Midnight rollover check ───────────────────────────
+            if today != self._last_checked_date:
+                self.points.apply_midnight_penalties()
+                ibadah_penalties = self.ibadah.apply_midnight_penalties()
+                for ibadah_id, points_amount in ibadah_penalties:
+                    self.db.connection.execute(
+                        "UPDATE score SET total = total - ? WHERE id = 1;",
+                        (points_amount,)
+                    )
+                    self.points.daily_stats.add_points_today(-points_amount)
+                if ibadah_penalties:
+                    self.db.connection.commit()
+                self._last_checked_date = today
 
-            # Ibadah penalties
-            ibadah_penalties = self.ibadah.apply_midnight_penalties()
-            for ibadah_id, points_amount in ibadah_penalties:
-                self.connection.execute(
-                    "UPDATE score SET total = total - ? WHERE id = 1;",
-                    (points_amount,)
-                )
-                self.points.daily_stats.add_points_today(-points_amount)
-            if ibadah_penalties:
-                self.db.connection.commit()
+        # ── Current time ──────────────────────────────────────
+            self.lbl_time.setText(now.strftime("%H:%M"))
 
-            self._last_checked_date = today
+        # ── Day progress ──────────────────────────────────────
+            seconds_elapsed = (now.hour * 3600) + (now.minute * 60) + now.second
+            pct = seconds_elapsed / 86400.0
+            pct_display = int(pct * 100)
+            self.lbl_progress_pct.setText(f"{pct_display}%")
+            self.progress_bar.set_progress(pct)
 
-        # ── Current time display ─────────────────────────────
-        self.lbl_time.setText(now.strftime("%H:%M"))
-
-        # ── Day progress calculation ─────────────────────────
-        # Total seconds in a day = 86400
-        seconds_elapsed = (now.hour * 3600) + (now.minute * 60) + now.second
-        pct = seconds_elapsed / 86400.0
-        pct_display = int(pct * 100)
-
-        self.lbl_progress_pct.setText(f"{pct_display}%")
-        self.progress_bar.set_progress(pct)   # float 0.0–1.0
-
-        # ── Remaining time ───────────────────────────────────
-        seconds_remaining = 86400 - seconds_elapsed
-        hours_left   = seconds_remaining // 3600
-        minutes_left = (seconds_remaining % 3600) // 60
-        self.lbl_remaining.setText(f"{hours_left}h {minutes_left:02d}m")
+        # ── Remaining time ────────────────────────────────────
+            seconds_remaining = 86400 - seconds_elapsed
+            hours_left   = seconds_remaining // 3600
+            minutes_left = (seconds_remaining % 3600) // 60
+            self.lbl_remaining.setText(f"{hours_left}h {minutes_left:02d}m")
 
         # ── Tasks ─────────────────────────────────────────────
-        # ── Tasks ─────────────────────────────────────────────
-        tasks = self.db.get_top_tasks(limit=7)
-        self._current_task_ids = [t.id for t in tasks]
-        self._current_task_priorities = [t.priority for t in tasks]
-        # Clear any leftover fade effects before repopulating
-        for lbl in self._task_labels:
-            lbl.setGraphicsEffect(None)
-        for i, lbl in enumerate(self._task_labels):
-            if i < len(tasks):
-                t = tasks[i]
-                dot = "🟢" if t.priority == 1 else "🟡" if t.priority == 2 else "🔵"
-                text = f"{t.status_icon()}  {t.title}  {dot}"
-                lbl.setText(text)
-                color = TEXT_SECONDARY if t.completed else TEXT_PRIMARY
-                lbl.setStyleSheet(
-                    f"color: rgba({color.red()},{color.green()},{color.blue()},{color.alpha()});"
-                    f"font-size: 9pt; background: transparent;"
-                )
-            else:
-                lbl.setText("")
-        self.ibadah_section.refresh()
-        self._update_points_display()
+            self._current_tasks = self.db.get_top_tasks(limit=10)
+            for i, row in enumerate(self._task_rows):
+                task = self._current_tasks[i] if i < len(self._current_tasks) else None
+                row.load_task(task)
+
+        # Tick timers
+            for row in self._task_rows:
+                row.tick()
+
+        # ── Ibadah ────────────────────────────────────────────
+            self.ibadah_section.refresh()
+
+        # ── Points ────────────────────────────────────────────
+            self._update_points_display()
+
+        except Exception as e:
+            import traceback
+            print(f"[_refresh ERROR] {e}")
+            traceback.print_exc()
 
     # ─────────────────────────────────────────────────────────
     # TIMER
     # ─────────────────────────────────────────────────────────
-    def _on_task_clicked(self, index: int) -> None:
+    def _on_task_completed(self, task_id: int) -> None:
         """
-        Called when the user clicks a task label.
-        Awards points based on priority, then fades out and deletes the task.
+        Called when user clicks a task title to complete it.
+        Finds the matching task row, awards points, fades and deletes.
         """
-        if index >= len(self._current_task_ids):
+        # Find the task object by ID
+        task = next((t for t in self._current_tasks if t.id == task_id), None)
+        if task is None:
             return
 
-        task_id = self._current_task_ids[index]
-        task_priority = self._current_task_priorities[index]
-        lbl = self._task_labels[index]
-
-        if getattr(lbl, "_is_fading", False):
+        # Find the row widget
+        row = next(
+            (r for r in self._task_rows if r.task and r.task.id == task_id),
+            None
+        )
+        if row is None or getattr(row, "_is_fading", False):
             return
-        lbl._is_fading = True
 
-        # Award points immediately on click (before the fade finishes)
-        self.points.award_points(task_priority)
+        row._is_fading = True
+
+        # Award points and update daily stats
+        self.points.award_points(task.priority)
         self._update_points_display()
 
-        self._fade_out_and_delete(lbl, task_id)
+        # Fade out the row then delete from DB
+        self._fade_out_and_delete(row.lbl_title, task_id)
+
+    def _on_set_task_time(self, task_id: int, duration_mins: int) -> None:
+        """
+        Called when user sets a duration on a task via the ⏱ input.
+        Saves to DB and refreshes the row immediately.
+        """
+        self.db.set_task_duration(task_id, duration_mins)
+        self._refresh()
+
+    def _on_timer_penalty(self, task_id: int, points: int) -> None:
+        """
+        Called by TaskTimerRow when a task's timer expires.
+        Deducts points once and marks penalty as applied in DB.
+        """
+        self.db.mark_timer_penalty_applied(task_id)
+        # Deduct directly (negative award)
+        self.db.connection.execute(
+            "UPDATE score SET total = total - ? WHERE id = 1;", (points,)
+        )
+        self.db.connection.commit()
+        self.points.daily_stats.add_points_today(-points)
+        self._update_points_display()
+        
     def _open_stats_popup(self) -> None:
         """
         Opens the weekly bar chart popup window.

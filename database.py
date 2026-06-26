@@ -39,20 +39,47 @@ class DatabaseManager:
         Creates the tasks table if it doesn't already exist.
         
         Schema:
-            id        INTEGER  Primary key, auto-incremented.
-            title     TEXT     Task description (required).
-            priority  INTEGER  1=High, 2=Medium, 3=Low.
-            completed INTEGER  SQLite stores booleans as 0 (False) or 1 (True).
+            id            INTEGER  Primary key, auto-incremented.
+            title         TEXT     Task description (required).
+            priority      INTEGER  1=High, 2=Medium, 3=Low.
+            completed     INTEGER  0=False, 1=True.
+            duration_mins INTEGER  Optional duration in minutes (NULL = no timer).
+            started_at    TEXT     ISO timestamp when timer started (NULL = not started).
+            penalty_applied INTEGER 0=False, 1=True (prevents double penalty).
         """
         query = """
             CREATE TABLE IF NOT EXISTS tasks (
-                id        INTEGER PRIMARY KEY AUTOINCREMENT,
-                title     TEXT    NOT NULL,
-                priority  INTEGER NOT NULL DEFAULT 2,
-                completed INTEGER NOT NULL DEFAULT 0
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                title           TEXT    NOT NULL,
+                priority        INTEGER NOT NULL DEFAULT 2,
+                completed       INTEGER NOT NULL DEFAULT 0,
+                duration_mins   INTEGER,
+                started_at      TEXT,
+                penalty_applied INTEGER NOT NULL DEFAULT 0
             );
         """
         self.connection.execute(query)
+        self.connection.commit()
+        self._migrate_add_timer_columns()
+
+    def _migrate_add_timer_columns(self) -> None:
+        """
+        Safely adds timer columns to an existing tasks table.
+        Uses ALTER TABLE only if the column doesn't already exist.
+        Safe to call on every launch — silently skips if already present.
+        """
+        existing_columns = [
+            row[1] for row in
+            self.connection.execute("PRAGMA table_info(tasks);").fetchall()
+        ]
+        migrations = [
+            ("duration_mins",    "ALTER TABLE tasks ADD COLUMN duration_mins INTEGER;"),
+            ("started_at",       "ALTER TABLE tasks ADD COLUMN started_at TEXT;"),
+            ("penalty_applied",  "ALTER TABLE tasks ADD COLUMN penalty_applied INTEGER NOT NULL DEFAULT 0;"),
+        ]
+        for col_name, sql in migrations:
+            if col_name not in existing_columns:
+                self.connection.execute(sql)
         self.connection.commit()
 
     def _seed_sample_data(self) -> None:
@@ -75,29 +102,27 @@ class DatabaseManager:
         #     )
         #     self.connection.commit()
 
-    def get_top_tasks(self, limit: int = 3) -> List[Task]:
-        """
-        Fetches the top N tasks ordered by priority (1=highest).
-        Incomplete tasks are shown first within the same priority.
-
-        Args:
-            limit: Maximum number of tasks to return (default 3).
-
-        Returns:
-            A list of Task dataclass instances.
-        """
+    def get_top_tasks(self, limit: int = 10) -> List[Task]:
+        """Fetches the top N tasks ordered by priority then completion."""
         query = """
-            SELECT id, title, priority, completed
+            SELECT id, title, priority, completed,
+                   duration_mins, started_at, penalty_applied
             FROM tasks
             ORDER BY priority ASC, completed ASC
             LIMIT ?;
         """
         cursor = self.connection.execute(query, (limit,))
         rows = cursor.fetchall()
-
-        # Convert raw tuples → Task objects for clean usage in the UI
-        return [Task(id=row[0], title=row[1], priority=row[2],
-                     completed=bool(row[3])) for row in rows]
+        return [
+            Task(
+                id=row[0], title=row[1], priority=row[2],
+                completed=bool(row[3]),
+                duration_mins=row[4],
+                started_at=row[5],
+                penalty_applied=bool(row[6])
+            )
+            for row in rows
+        ]
 
     def toggle_task(self, task_id: int) -> None:
         """
@@ -140,8 +165,54 @@ class DatabaseManager:
             (task_id,)
         )
         self.connection.commit()
-        
+    def start_task_timer(self, task_id: int) -> None:
+        """
+        Records the current timestamp as when the timer started.
+        Called when the user sets a duration on a task.
+        """
+        from datetime import datetime
+        now_str = datetime.now().isoformat()
+        self.connection.execute(
+            "UPDATE tasks SET started_at = ? WHERE id = ?;",
+            (now_str, task_id)
+        )
+        self.connection.commit()
 
+    def set_task_duration(self, task_id: int, duration_mins: int) -> None:
+        """
+        Sets the duration for a task and starts the timer immediately.
+
+        Args:
+            task_id      : The task to update.
+            duration_mins: How many minutes allocated to this task.
+        """
+        from datetime import datetime
+        now_str = datetime.now().isoformat()
+        self.connection.execute(
+            """UPDATE tasks
+               SET duration_mins = ?, started_at = ?, penalty_applied = 0
+               WHERE id = ?;""",
+            (duration_mins, now_str, task_id)
+        )
+        self.connection.commit()
+
+    def mark_timer_penalty_applied(self, task_id: int) -> None:
+        """Flags that the penalty for this task's expired timer has been applied."""
+        self.connection.execute(
+            "UPDATE tasks SET penalty_applied = 1 WHERE id = ?;",
+            (task_id,)
+        )
+        self.connection.commit()
+
+    def clear_task_timer(self, task_id: int) -> None:
+        """Removes the timer from a task (resets duration and start time)."""
+        self.connection.execute(
+            """UPDATE tasks
+               SET duration_mins = NULL, started_at = NULL, penalty_applied = 0
+               WHERE id = ?;""",
+            (task_id,)
+        )
+        self.connection.commit()
     def close(self) -> None:
         """Closes the database connection. Called when the app exits."""
         self.connection.close()
