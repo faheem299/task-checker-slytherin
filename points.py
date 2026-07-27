@@ -25,7 +25,18 @@ class PointsManager:
         The task itself stays on the list for the new day.
     """
 
-    PRIORITY_POINTS = {1: 50, 2: 30, 3: 10}
+    PRIORITY_POINTS = {1: 100, 2: 50, 3: 20}
+    def award_points_flat(self, amount: int) -> None:
+        """
+        Awards a fixed point amount directly (used for ibadah completions).
+        Unlike award_points(), takes the exact value rather than
+        looking it up from a priority mapping.
+        """
+        self.connection.execute(
+            "UPDATE score SET total = total + ? WHERE id = 1;", (amount,)
+        )
+        self.connection.commit()
+        self.daily_stats.add_points_today(amount)
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         """

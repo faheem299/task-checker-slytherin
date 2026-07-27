@@ -13,9 +13,13 @@
 
 from __future__ import annotations
 from task_timer_widget import TaskTimerRow
+from trackers import TrackerManager
 from ibadah import IbadahManager
 from ibadah_widget import IbadahSectionWidget
+from tracker_popup import BookPagesPopup, WorkHoursPopup
 from typing import List, Tuple
+from journal import JournalManager
+from journal_popups import DiaryPopup, ThoughtsPopup
 from PyQt6.QtCore import (
     Qt, QTimer, QPoint, QRect, QRectF,
     QPropertyAnimation, QEasingCurve
@@ -31,6 +35,8 @@ from datetime import datetime, date, time as dt_time
 import sys
 from datetime import datetime, time as dt_time
 from typing import List
+from trackers import TrackerManager
+from tracker_popup import BookPagesPopup, WorkHoursPopup
 
 from PyQt6.QtCore import (
     Qt, QTimer, QPoint, QRect,QRectF
@@ -61,7 +67,7 @@ TEXT_PRIMARY   = QColor(220, 255, 230)     # Soft white-green for main text
 TEXT_SECONDARY = QColor(140, 180, 150)     # Muted green for labels
 BORDER_COLOR   = QColor(80, 200, 120, 60)  # Faint emerald border
 PROGRESS_BG    = QColor(30, 45, 35, 200)   # Progress bar track
-
+BLUE_ACCENT = QColor(80, 160, 255)
 
 class OverlayWindow(QWidget):
     """
@@ -75,7 +81,69 @@ class OverlayWindow(QWidget):
       - Positioned in the bottom-right corner.
       - Draggable so you can reposition during development.
     """
+    def _update_tracker_display(self) -> None:
+        """Refreshes the today counts on both tracker rows."""
+        pages = self.trackers.get_today_pages()
+        minutes = self.trackers.get_today_minutes()
+        self.lbl_book_count.setText(f"{pages}p")
+        self.lbl_work_count.setText(
+            TrackerManager.minutes_to_label(minutes) if minutes > 0 else "0m"
+        )
 
+    def _toggle_book_input(self) -> None:
+        visible = self.input_book.isVisible()
+        self.input_book.setVisible(not visible)
+        if not visible:
+            self.input_book.clear()
+            self.input_book.setFocus()
+
+    def _submit_book_pages(self) -> None:
+        text = self.input_book.text().strip()
+        if text.isdigit() and int(text) > 0:
+            pages = int(text)
+            points = self.trackers.log_pages(pages)
+            self.db.connection.execute(
+                "UPDATE score SET total = total + ? WHERE id = 1;", (points,)
+            )
+            self.db.connection.commit()
+            self.points.daily_stats.add_points_today(points)
+            self._update_tracker_display()
+            self._update_points_display()
+        self.input_book.clear()
+        self.input_book.setVisible(False)
+
+    def _open_book_chart(self) -> None:
+        data = self.trackers.get_pages_last_n_days(7)
+        self._book_popup = BookPagesPopup(data)
+        self._book_popup.show()
+
+    def _toggle_work_input(self) -> None:
+        visible = self.input_work.isVisible()
+        self.input_work.setVisible(not visible)
+        if not visible:
+            self.input_work.clear()
+            self.input_work.setFocus()
+
+    def _submit_work_minutes(self) -> None:
+        text = self.input_work.text().strip()
+        if text.isdigit() and int(text) > 0:
+            minutes = int(text)
+            points = self.trackers.log_work(minutes)
+            if points > 0:
+                self.db.connection.execute(
+                    "UPDATE score SET total = total + ? WHERE id = 1;", (points,)
+                )
+                self.db.connection.commit()
+                self.points.daily_stats.add_points_today(points)
+            self._update_tracker_display()
+            self._update_points_display()
+        self.input_work.clear()
+        self.input_work.setVisible(False)
+
+    def _open_work_chart(self) -> None:
+        data = self.trackers.get_work_last_n_days(7)
+        self._work_popup = WorkHoursPopup(data)
+        self._work_popup.show()
     PANEL_WIDTH  = 600   # px — fixed width of the overlay panel
     PANEL_HEIGHT = 900   # px — fixed height (auto-adjusts with content)
     MARGIN       = 20    # px — gap from screen edge
@@ -85,6 +153,12 @@ class OverlayWindow(QWidget):
         self.db = db
         self.points = PointsManager(db.connection)
         self.ibadah = IbadahManager(db.connection)   # shares the same SQLite connection
+        self.trackers = TrackerManager(db.connection)
+        self.journal        = JournalManager(db.connection)
+        self._diary_popup   = None
+        self._thoughts_popup = None
+        self._book_popup = None    # holds popup instance when open
+        self._work_popup = None
         self.stats_popup = None
         # Tracks the last date we checked for midnight penalties,
         # so we only run the penalty check once per day rollover
@@ -96,6 +170,8 @@ class OverlayWindow(QWidget):
         self._setup_geometry()
         self._build_ui()
         self._start_timer()
+
+        
 
         # Initial data load
         QTimer.singleShot(100, self._refresh)
@@ -223,8 +299,8 @@ class OverlayWindow(QWidget):
         self.progress_bar.setFixedHeight(10)
         self.progress_bar.setMinimumWidth(200)
         self.progress_bar.setSizePolicy(
-    QSizePolicy.Policy.Expanding,
-    QSizePolicy.Policy.Fixed
+        QSizePolicy.Policy.Expanding,
+        QSizePolicy.Policy.Fixed
         )
         outer.addWidget(self.progress_bar)
 
@@ -298,6 +374,122 @@ class OverlayWindow(QWidget):
 
         # Spacer pushes everything up if there's leftover space
         outer.addStretch()
+        # ── Trackers Section ──────────────────────────────────
+        outer.addWidget(self._divider())
+
+        # ── Book Pages row ────────────────────────────────────
+        row_book = QHBoxLayout()
+        lbl_book = self._make_label("📚  Pages today", 9, TEXT_SECONDARY)
+
+        self.lbl_book_count = self._make_label("0", 9, EMERALD, bold=True)
+        self.lbl_book_count.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+
+        self.btn_book_add = QPushButton("+")
+        self.btn_book_add.setFixedSize(20, 20)
+        self.btn_book_add.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_book_add.setStyleSheet("""
+            QPushButton {
+                color: rgb(255,200,80);
+                background: rgba(255,200,80,30);
+                border: 1px solid rgba(255,200,80,80);
+                border-radius: 10px;
+                font-weight: bold; font-size: 11pt;
+            }
+            QPushButton:hover { background: rgba(255,200,80,60); }
+        """)
+        self.btn_book_add.clicked.connect(self._toggle_book_input)
+
+        self.btn_book_chart = QPushButton("📊")
+        self.btn_book_chart.setFixedSize(22, 20)
+        self.btn_book_chart.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_book_chart.setStyleSheet(
+            "QPushButton { background: transparent; border: none; font-size: 10pt; }"
+            "QPushButton:hover { background: rgba(255,200,80,30); border-radius: 4px; }"
+        )
+        self.btn_book_chart.clicked.connect(self._open_book_chart)
+
+        row_book.addWidget(lbl_book)
+        row_book.addStretch()
+        row_book.addWidget(self.lbl_book_count)
+        row_book.addWidget(self.btn_book_add)
+        row_book.addWidget(self.btn_book_chart)
+        outer.addLayout(row_book)
+
+        # Hidden page input
+        self.input_book = QLineEdit()
+        self.input_book.setPlaceholderText("Pages read (e.g. 25), then Enter...")
+        self.input_book.setStyleSheet("""
+            QLineEdit {
+                color: rgb(255,200,80);
+                background: rgba(20,30,22,200);
+                border: 1px solid rgba(255,200,80,80);
+                border-radius: 5px;
+                padding: 3px 7px;
+                font-size: 9pt;
+            }
+        """)
+        self.input_book.setVisible(False)
+        self.input_book.returnPressed.connect(self._submit_book_pages)
+        outer.addWidget(self.input_book)
+
+        # ── Work Hours row ─────────────────────────────────────
+        row_work = QHBoxLayout()
+        lbl_work = self._make_label("💼  Work today", 9, TEXT_SECONDARY)
+
+        self.lbl_work_count = self._make_label("0m", 9, BLUE_ACCENT, bold=True)
+        self.lbl_work_count.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+
+        self.btn_work_add = QPushButton("+")
+        self.btn_work_add.setFixedSize(20, 20)
+        self.btn_work_add.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_work_add.setStyleSheet("""
+            QPushButton {
+                color: rgb(80,160,255);
+                background: rgba(80,160,255,30);
+                border: 1px solid rgba(80,160,255,80);
+                border-radius: 10px;
+                font-weight: bold; font-size: 11pt;
+            }
+            QPushButton:hover { background: rgba(80,160,255,60); }
+        """)
+        self.btn_work_add.clicked.connect(self._toggle_work_input)
+
+        self.btn_work_chart = QPushButton("📊")
+        self.btn_work_chart.setFixedSize(22, 20)
+        self.btn_work_chart.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_work_chart.setStyleSheet(
+            "QPushButton { background: transparent; border: none; font-size: 10pt; }"
+            "QPushButton:hover { background: rgba(80,160,255,30); border-radius: 4px; }"
+        )
+        self.btn_work_chart.clicked.connect(self._open_work_chart)
+
+        row_work.addWidget(lbl_work)
+        row_work.addStretch()
+        row_work.addWidget(self.lbl_work_count)
+        row_work.addWidget(self.btn_work_add)
+        row_work.addWidget(self.btn_work_chart)
+        outer.addLayout(row_work)
+
+        # Hidden work input
+        self.input_work = QLineEdit()
+        self.input_work.setPlaceholderText("Minutes worked (e.g. 90), then Enter...")
+        self.input_work.setStyleSheet("""
+            QLineEdit {
+                color: rgb(80,160,255);
+                background: rgba(20,30,22,200);
+                border: 1px solid rgba(80,160,255,80);
+                border-radius: 5px;
+                padding: 3px 7px;
+                font-size: 9pt;
+            }
+        """)
+        self.input_work.setVisible(False)
+        self.input_work.returnPressed.connect(self._submit_work_minutes)
+        outer.addWidget(self.input_work)
 
         # ── Ibadah Section ───────────────────────────────────
         outer.addWidget(self._divider())
@@ -309,6 +501,48 @@ class OverlayWindow(QWidget):
             on_points_changed=self._update_points_display
         )
         outer.addWidget(self.ibadah_section)
+
+        # ── Journal & Thoughts buttons ────────────────────────
+        outer.addWidget(self._divider())
+
+        row_journal = QHBoxLayout()
+
+        self.btn_diary = QPushButton("📔  Diary")
+        self.btn_diary.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_diary.setStyleSheet("""
+            QPushButton {
+                color: rgb(220,255,230);
+                background: rgba(80,200,120,30);
+                border: 1px solid rgba(80,200,120,80);
+                border-radius: 8px;
+                padding: 5px 12px;
+                font-size: 9pt;
+                font-weight: bold;
+            }
+            QPushButton:hover { background: rgba(80,200,120,60); }
+        """)
+        self.btn_diary.clicked.connect(self._open_diary)
+
+        self.btn_thoughts = QPushButton("💭  Thoughts")
+        self.btn_thoughts.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_thoughts.setStyleSheet("""
+            QPushButton {
+                color: rgb(220,255,230);
+                background: rgba(80,160,255,20);
+                border: 1px solid rgba(80,160,255,60);
+                border-radius: 8px;
+                padding: 5px 12px;
+                font-size: 9pt;
+                font-weight: bold;
+            }
+            QPushButton:hover { background: rgba(80,160,255,50); }
+        """)
+        self.btn_thoughts.clicked.connect(self._open_thoughts)
+
+        row_journal.addWidget(self.btn_diary)
+        row_journal.addStretch()
+        row_journal.addWidget(self.btn_thoughts)
+        outer.addLayout(row_journal)
 
 
         # ── Footer ───────────────────────────────────────────
@@ -373,12 +607,15 @@ class OverlayWindow(QWidget):
             self.ibadah_section.refresh()
 
         # ── Points ────────────────────────────────────────────
+            self._update_tracker_display()
             self._update_points_display()
 
         except Exception as e:
             import traceback
             print(f"[_refresh ERROR] {e}")
             traceback.print_exc()
+
+            
 
     # ─────────────────────────────────────────────────────────
     # TIMER
@@ -577,6 +814,38 @@ class OverlayWindow(QWidget):
         """Clears drag state on mouse release."""
         self._drag_pos = None
 
+
+    def _open_diary(self) -> None:
+        """Opens the diary popup. Reuses existing instance if already open."""
+        if self._diary_popup and self._diary_popup.isVisible():
+            self._diary_popup.raise_()
+            return
+        self._diary_popup = DiaryPopup(
+            journal=self.journal,
+            on_points_earned=self._on_diary_points
+        )
+        self._diary_popup.show()
+
+    def _on_diary_points(self, points: int) -> None:
+        """
+        Called by DiaryPopup when an entry is saved.
+        Awards points to the running total and daily stats.
+        """
+        self.db.connection.execute(
+            "UPDATE score SET total = total + ? WHERE id = 1;", (points,)
+        )
+        self.db.connection.commit()
+        self.points.daily_stats.add_points_today(points)
+        self._update_points_display()
+
+    def _open_thoughts(self) -> None:
+        """Opens the thoughts popup. Reuses existing instance if already open."""
+        if self._thoughts_popup and self._thoughts_popup.isVisible():
+            self._thoughts_popup.raise_()
+            return
+        self._thoughts_popup = ThoughtsPopup(journal=self.journal)
+        self._thoughts_popup.show()
+
     # ─────────────────────────────────────────────────────────
     # HELPERS
     # ─────────────────────────────────────────────────────────
@@ -641,7 +910,75 @@ class DayProgressBar(QWidget):
         self.update()
        # triggers a repaint
 
-    
+    # ── Book pages ────────────────────────────────────────────
+
+    def _toggle_book_input(self) -> None:
+        visible = self.input_book.isVisible()
+        self.input_book.setVisible(not visible)
+        if not visible:
+            self.input_book.clear()
+            self.input_book.setFocus()
+
+    def _submit_book_pages(self) -> None:
+        text = self.input_book.text().strip()
+        if text.isdigit() and int(text) > 0:
+            pages = int(text)
+            points = self.trackers.log_pages(pages)
+            # Award points to running total and daily stats
+            self.db.connection.execute(
+                "UPDATE score SET total = total + ? WHERE id = 1;", (points,)
+            )
+            self.db.connection.commit()
+            self.points.daily_stats.add_points_today(points)
+            self._update_tracker_display()
+            self._update_points_display()
+        self.input_book.clear()
+        self.input_book.setVisible(False)
+
+    def _open_book_chart(self) -> None:
+        data = self.trackers.get_pages_last_n_days(7)
+        self._book_popup = BookPagesPopup(data)
+        self._book_popup.show()
+
+    # ── Work hours ────────────────────────────────────────────
+
+    def _toggle_work_input(self) -> None:
+        visible = self.input_work.isVisible()
+        self.input_work.setVisible(not visible)
+        if not visible:
+            self.input_work.clear()
+            self.input_work.setFocus()
+
+    def _submit_work_minutes(self) -> None:
+        text = self.input_work.text().strip()
+        if text.isdigit() and int(text) > 0:
+            minutes = int(text)
+            points = self.trackers.log_work(minutes)
+            if points > 0:
+                self.db.connection.execute(
+                    "UPDATE score SET total = total + ? WHERE id = 1;", (points,)
+                )
+                self.db.connection.commit()
+                self.points.daily_stats.add_points_today(points)
+            self._update_tracker_display()
+            self._update_points_display()
+        self.input_work.clear()
+        self.input_work.setVisible(False)
+
+    def _open_work_chart(self) -> None:
+        data = self.trackers.get_work_last_n_days(7)
+        self._work_popup = WorkHoursPopup(data)
+        self._work_popup.show()
+
+    def _update_tracker_display(self) -> None:
+        """Refreshes the today counts on both tracker rows."""
+        pages   = self.trackers.get_today_pages()
+        minutes = self.trackers.get_today_minutes()
+        self.lbl_book_count.setText(f"{pages}p")
+        from trackers import _fmt_minutes  
+        self.lbl_work_count.setText(
+            TrackerManager.minutes_to_label(minutes) if minutes > 0 else "0m"
+        )
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)

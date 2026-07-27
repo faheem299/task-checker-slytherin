@@ -53,8 +53,8 @@ class IbadahManager:
 
     # The four fixed daily items — defined once, never change at runtime
     DEFAULT_ITEMS = [
-        ("Istigfar",                5000, 1000),
-        ("Darud",                    100, 1000),
+        ("Istigfar",                2000, 1000),
+        ("Darud",                    30, 1000),
         ("Big Zikr",                 100, 1000),
         ("Subhanallahi Wa Bihamdihi", 100,  500),
     ]
