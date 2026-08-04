@@ -146,7 +146,8 @@ class DiaryPopup(QWidget):
                 border: 1px solid rgba(80,200,120,80);
                 border-radius: 8px;
                 padding: 8px;
-                font-size: 10pt;
+                font-size: 14pt;
+                font-family: "Courier New"
             }}
         """)
         self.input_body.textChanged.connect(self._update_points_preview)
@@ -203,27 +204,32 @@ class DiaryPopup(QWidget):
             )
 
     def _make_entry_card(self, entry: DiaryEntry) -> QWidget:
-        """Creates a compact card widget for a single diary entry."""
+        """Creates a clickable card widget for a single diary entry."""
         card = QWidget()
-        card.setStyleSheet(f"""
-            QWidget {{
+        card.setStyleSheet("""
+            QWidget {
                 background: rgba(30,45,35,180);
                 border: 1px solid rgba(80,200,120,40);
                 border-radius: 8px;
-            }}
+            }
+            QWidget:hover {
+                background: rgba(40,60,45,200);
+                border: 1px solid rgba(80,200,120,100);
+            }
         """)
+        card.setCursor(Qt.CursorShape.PointingHandCursor)
+
         layout = QVBoxLayout(card)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(4)
 
-        # Date + title row
+        # Date + points row
         top = QHBoxLayout()
         lbl_date = _label(entry.date_label(), size=8,
                           color="rgb(80,200,120)")
         top.addWidget(lbl_date)
         top.addStretch()
-        pts = entry.points_value()
-        lbl_pts = _label(f"+{pts}pts", size=8,
+        lbl_pts = _label(f"+{entry.points_value()}pts", size=8,
                          color="rgb(255,200,80)")
         top.addWidget(lbl_pts)
         layout.addLayout(top)
@@ -236,9 +242,21 @@ class DiaryPopup(QWidget):
         preview = "\n".join(preview_lines)
         if len(entry.body.splitlines()) > 3:
             preview += "…"
-        lbl_body = _label(preview, size=9, color="rgb(180,220,190)")
+        lbl_body = _label(preview, size=10, color="rgb(180,220,190)")
+        f = QFont("Courier New", 10)
+        lbl_body.setFont(f)
         lbl_body.setWordWrap(True)
         layout.addWidget(lbl_body)
+
+        # Click anywhere on card → open full viewer
+        # We store the viewer reference on the card so it doesn't
+        # get garbage collected while open
+        def open_viewer(event, e=entry):
+            viewer = DiaryEntryViewer(e)
+            card._viewer = viewer   # keep reference alive
+            viewer.show()
+
+        card.mousePressEvent = open_viewer
 
         return card
 
@@ -470,3 +488,84 @@ class ThoughtsPopup(QWidget):
     def _delete_thought(self, thought_id: int) -> None:
         self.journal.delete_thought(thought_id)
         self._load_thoughts()
+
+class DiaryEntryViewer(QWidget):
+    """
+    Full-screen reading popup for a single diary entry.
+    Opened by clicking any entry card in DiaryPopup.
+    """
+
+    def __init__(self, entry: DiaryEntry, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(entry.title or entry.date_label())
+        self.setMinimumSize(480, 400)
+        self.setWindowFlags(
+            Qt.WindowType.Window |
+            Qt.WindowType.WindowStaysOnTopHint
+        )
+        self.setStyleSheet(_base_style())
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 20, 20, 20)
+        root.setSpacing(10)
+
+        # Date
+        root.addWidget(_label(entry.date_label(), size=9,
+                               color="rgb(80,200,120)"))
+
+        # Title
+        if entry.title:
+            root.addWidget(_label(entry.title, size=13, bold=True))
+
+        # Divider
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setStyleSheet("color: rgba(80,200,120,60);")
+        root.addWidget(line)
+
+        # Full body in a scrollable read-only text area
+        body_display = QTextEdit()
+        body_display.setFont(QFont("Courier New", 14))
+        body_display.setReadOnly(True)
+        body_display.setPlainText(entry.body)
+        body_display.setStyleSheet("""
+            QTextEdit {
+                color: rgb(220,255,230);
+                background: rgba(20,30,22,200);
+                border: 1px solid rgba(80,200,120,40);
+                border-radius: 8px;
+                padding: 14px;
+                font-size: 14pt;
+                font-family: "Courier New";
+            }
+            QScrollBar:vertical {
+                background: rgba(20,30,22,180);
+                width: 6px; border-radius: 3px;
+            }
+            QScrollBar::handle:vertical {
+                background: rgba(80,200,120,120);
+                border-radius: 3px;
+            }
+        """)
+        root.addWidget(body_display)
+
+        # Points + close button row
+        footer = QHBoxLayout()
+        footer.addWidget(_label(f"+{entry.points_value()} pts earned",
+                                size=9, color="rgb(255,200,80)"))
+        footer.addStretch()
+        btn_close = QPushButton("Close")
+        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_close.setStyleSheet("""
+            QPushButton {
+                color: rgb(12,18,14);
+                background: rgb(80,200,120);
+                border: none; border-radius: 6px;
+                padding: 5px 16px; font-size: 9pt;
+                font-weight: bold;
+            }
+            QPushButton:hover { background: rgb(100,220,140); }
+        """)
+        btn_close.clicked.connect(self.close)
+        footer.addWidget(btn_close)
+        root.addLayout(footer)
