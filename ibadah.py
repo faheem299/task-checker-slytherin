@@ -3,7 +3,7 @@
 # PURPOSE: Tracks daily ibadah (zikr) progress.
 # Four fixed daily targets reset at midnight.
 # Progress persists across app restarts within the same day.
-# Penalties deducted at midnight for anything not completed.
+# No penalties — unfinished items simply earn nothing.
 # ─────────────────────────────────────────────────────────────
 
 import sqlite3
@@ -48,7 +48,6 @@ class IbadahManager:
     Tables:
         ibadah_definitions  — the four fixed items (name, target, points)
         ibadah_progress     — one row per item per day (tracks today's count)
-        ibadah_penalty_log  — prevents double-penalizing same item same day
     """
 
     # The four fixed daily items — defined once, never change at runtime
@@ -65,7 +64,7 @@ class IbadahManager:
         self._seed_definitions()
 
     def _create_tables(self) -> None:
-        """Creates all three ibadah tables if they don't exist."""
+        """Creates the ibadah tables if they don't exist."""
         self.connection.executescript("""
             CREATE TABLE IF NOT EXISTS ibadah_definitions (
                 id     INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -79,12 +78,6 @@ class IbadahManager:
                 day       TEXT    NOT NULL,
                 progress  INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (ibadah_id, day)
-            );
-
-            CREATE TABLE IF NOT EXISTS ibadah_penalty_log (
-                ibadah_id    INTEGER NOT NULL,
-                penalty_date TEXT    NOT NULL,
-                PRIMARY KEY  (ibadah_id, penalty_date)
             );
         """)
         self.connection.commit()
@@ -185,36 +178,3 @@ class IbadahManager:
             completed=(new_progress >= target)
         )
 
-    def apply_midnight_penalties(self) -> List[tuple]:
-        """
-        At midnight: for any ibadah item not fully completed today,
-        deducts its full point value once (logged to prevent repeats).
-
-        Returns:
-            List of (ibadah_id, points_deducted) for each penalized item.
-        """
-        today = date.today().isoformat()
-        items = self.get_today_items()
-        penalized = []
-
-        for item in items:
-            if item.completed:
-                continue
-
-            # Check if already penalized today
-            existing = self.connection.execute(
-                "SELECT 1 FROM ibadah_penalty_log "
-                "WHERE ibadah_id = ? AND penalty_date = ?;",
-                (item.id, today)
-            ).fetchone()
-
-            if existing is None:
-                self.connection.execute(
-                    "INSERT INTO ibadah_penalty_log (ibadah_id, penalty_date) "
-                    "VALUES (?, ?);",
-                    (item.id, today)
-                )
-                penalized.append((item.id, item.points))
-
-        self.connection.commit()
-        return penalized

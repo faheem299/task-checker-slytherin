@@ -196,14 +196,6 @@ class DatabaseManager:
         )
         self.connection.commit()
 
-    def mark_timer_penalty_applied(self, task_id: int) -> None:
-        """Flags that the penalty for this task's expired timer has been applied."""
-        self.connection.execute(
-            "UPDATE tasks SET penalty_applied = 1 WHERE id = ?;",
-            (task_id,)
-        )
-        self.connection.commit()
-
     def clear_task_timer(self, task_id: int) -> None:
         """Removes the timer from a task (resets duration and start time)."""
         self.connection.execute(
@@ -213,6 +205,58 @@ class DatabaseManager:
             (task_id,)
         )
         self.connection.commit()
+    def get_red_days(self, year: int, month: int) -> set:
+        """Returns a set of day numbers marked red for a given month."""
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS calendar_red_days (
+                year  INTEGER NOT NULL,
+                month INTEGER NOT NULL,
+                day   INTEGER NOT NULL,
+                PRIMARY KEY (year, month, day)
+            );
+        """)
+        self.connection.commit()
+        cursor = self.connection.execute(
+            "SELECT day FROM calendar_red_days WHERE year = ? AND month = ?;",
+            (year, month)
+        )
+        return set(row[0] for row in cursor.fetchall())
+
+    def toggle_red_day(self, year: int, month: int, day: int) -> bool:
+        """
+        Toggles a day's red status.
+        Returns True if day is now red, False if removed.
+        """
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS calendar_red_days (
+                year  INTEGER NOT NULL,
+                month INTEGER NOT NULL,
+                day   INTEGER NOT NULL,
+                PRIMARY KEY (year, month, day)
+            );
+        """)
+        existing = self.connection.execute(
+            "SELECT 1 FROM calendar_red_days "
+            "WHERE year = ? AND month = ? AND day = ?;",
+            (year, month, day)
+        ).fetchone()
+
+        if existing:
+            self.connection.execute(
+                "DELETE FROM calendar_red_days "
+                "WHERE year = ? AND month = ? AND day = ?;",
+                (year, month, day)
+            )
+            self.connection.commit()
+            return False
+        else:
+            self.connection.execute(
+                "INSERT INTO calendar_red_days (year, month, day) "
+                "VALUES (?, ?, ?);",
+                (year, month, day)
+            )
+            self.connection.commit()
+            return True
     def close(self) -> None:
         """Closes the database connection. Called when the app exits."""
         self.connection.close()

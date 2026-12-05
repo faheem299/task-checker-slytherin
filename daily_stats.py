@@ -12,8 +12,8 @@ from typing import List, Tuple
 
 class DailyStatsManager:
     """
-    Tracks one row per calendar day, storing the NET points
-    earned that day (points awarded minus penalties applied).
+    Tracks one row per calendar day, storing the points
+    earned that day.
 
     Table: daily_points
         day    TEXT PRIMARY KEY   (ISO format, e.g. "2026-06-21")
@@ -36,12 +36,9 @@ class DailyStatsManager:
 
     def add_points_today(self, amount: int) -> None:
         """
-        Adds (or subtracts, if amount is negative) points to today's
-        running total. Creates today's row if it doesn't exist yet.
-
-        Called from both:
-          - PointsManager.award_points()         → positive amount
-          - PointsManager.apply_midnight_penalties() → negative amount
+        Adds points to today's running total.
+        Creates today's row if it doesn't exist yet.
+        Called from PointsManager.award_points_flat().
         """
         today_str = date.today().isoformat()
 
