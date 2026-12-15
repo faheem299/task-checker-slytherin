@@ -11,8 +11,9 @@ The overlay and the Android app share one Supabase database.
 
 ## 2. Desktop
 
-1. In the dashboard, click **Connect** and copy the **Session pooler** connection string.
+1. In the dashboard, click **Connect**, choose the **Direct (Connection string)** tile, set the method to **Session pooler**, and copy the string.
    Put your database password in it, then paste it as one line into `db_url.txt` in this folder. That file is git-ignored.
+   If the password contains `@ # / ? %`, either reset it (Project Settings → Database) to letters and numbers only, or URL-encode those characters.
 2. Quit the overlay (Ctrl+Q), then copy your existing data up. This runs once:
    ```
    python backend/setup_supabase.py

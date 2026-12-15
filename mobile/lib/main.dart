@@ -23,7 +23,7 @@ class OverlayApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Overlay',
+        title: 'New day',
         theme: appTheme,
         home: _url.isEmpty
             ? const Scaffold(
