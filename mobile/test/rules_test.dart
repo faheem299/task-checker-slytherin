@@ -16,9 +16,29 @@ void main() {
   });
 
   test('other points', () {
-    expect(priorityPoints(1), 100);
-    expect(priorityPoints(3), 20);
+    expect(taskPoints('deep', 1), 100);
+    expect(taskPoints('deep', 2), 90);
+    expect(taskPoints('deep', 3), 80);
+    expect(taskPoints('shallow', 1), 40);
+    expect(taskPoints('shallow', 2), 30);
+    expect(taskPoints('shallow', 3), 20);
     expect(pagePoints(12), 120);
+  });
+
+  // Same cases as test_models.py on the desktop.
+  test('deep work labels', () {
+    final now = DateTime(2026, 12, 15, 13); // Tue 15 Dec
+    final s = DateTime(2026, 12, 15, 14), f = DateTime(2026, 12, 15, 16, 30);
+    expect(deepStatus(s, f, now), 'starts 14:00');
+    expect(deepWindow(s, f, now), '14:00 → 16:30');
+    expect(deepStatus(s, f, DateTime(2026, 12, 15, 15, 10)), '1h 20m left');
+    expect(deepStatus(s, f, DateTime(2026, 12, 15, 16, 25)), '5m left');
+    expect(deepStatus(s, f, f), 'OVERDUE');
+
+    final ms = DateTime(2026, 12, 16, 9), mf = DateTime(2026, 12, 18, 18);
+    expect(deepStatus(ms, mf, now), 'starts Wed 09:00');
+    expect(deepWindow(ms, mf, now), 'Wed 16 Dec 09:00 → Fri 18 Dec 18:00');
+    expect(deepStatus(ms, mf, DateTime(2026, 12, 16, 15)), '2d 3h left');
   });
 
   test('week runs Saturday to Friday, like planner.py', () {

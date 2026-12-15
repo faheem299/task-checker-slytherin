@@ -12,16 +12,18 @@ class PointsManager:
     """
     Manages scoring logic.
 
-    Points awarded on task completion:
-        Priority 1 (High)   → +100
-        Priority 2 (Medium) → +50
-        Priority 3 (Low)    → +20
+    Points awarded on task completion (High / Medium / Low):
+        Deep work    → +100 / +90 / +80
+        Shallow work → +40  / +30 / +20
 
     No penalties: unfinished tasks, expired timers and incomplete
     ibadah never cost points.
     """
 
-    PRIORITY_POINTS = {1: 100, 2: 50, 3: 20}
+    PRIORITY_POINTS = {
+        "deep":    {1: 100, 2: 90, 3: 80},
+        "shallow": {1: 40, 2: 30, 3: 20},
+    }
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         """
@@ -63,6 +65,6 @@ class PointsManager:
         self.connection.commit()
         self.daily_stats.add_points_today(amount)
 
-    def award_points(self, priority: int) -> None:
-        """Adds points for completing a task of the given priority."""
-        self.award_points_flat(self.PRIORITY_POINTS.get(priority, 0))
+    def award_points(self, priority: int, kind: str = "shallow") -> None:
+        """Adds points for completing a deep or shallow task of the given priority."""
+        self.award_points_flat(self.PRIORITY_POINTS[kind].get(priority, 0))

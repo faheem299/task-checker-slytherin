@@ -17,6 +17,8 @@ class Task:
         duration_mins   : Optional allocated duration in minutes.
         started_at      : ISO string of when the timer started.
         penalty_applied : True if the expired-timer penalty was already deducted.
+        kind            : 'deep' or 'shallow'. A deep task's start is started_at
+                          and its finish is started_at + duration_mins.
     """
     id: int
     title: str
@@ -25,6 +27,7 @@ class Task:
     duration_mins: Optional[int] = None
     started_at: Optional[str] = None
     penalty_applied: bool = False
+    kind: str = "shallow"
 
     def priority_label(self) -> str:
         mapping = {1: "High", 2: "Medium", 3: "Low"}
@@ -37,48 +40,65 @@ class Task:
         """True if this task has a duration set and timer running."""
         return self.duration_mins is not None and self.started_at is not None
 
-    def seconds_elapsed(self) -> Optional[int]:
-        """Seconds since the timer started. None if no timer."""
+    def seconds_elapsed(self, now: Optional[datetime] = None) -> Optional[int]:
+        """Seconds since the timer started (negative before a deep task starts)."""
         if not self.has_timer():
             return None
         started = datetime.fromisoformat(self.started_at)
-        return int((datetime.now() - started).total_seconds())
+        return int(((now or datetime.now()) - started).total_seconds())
 
-    def seconds_remaining(self) -> Optional[int]:
+    def seconds_remaining(self, now: Optional[datetime] = None) -> Optional[int]:
         """Seconds left before the timer expires. Negative = overdue."""
         if not self.has_timer():
             return None
         total = self.duration_mins * 60
-        return total - self.seconds_elapsed()
+        return total - self.seconds_elapsed(now)
 
-    def timer_fraction(self) -> Optional[float]:
+    def timer_fraction(self, now: Optional[datetime] = None) -> Optional[float]:
         """
         Returns how much time is LEFT as a 0.0–1.0 fraction.
-        1.0 = just started, 0.0 = expired.
-        Clamped so it never goes below 0.
+        1.0 = just started (or not started yet), 0.0 = expired.
         """
         if not self.has_timer():
             return None
-        remaining = self.seconds_remaining()
+        remaining = self.seconds_remaining(now)
         total = self.duration_mins * 60
-        return max(remaining / total, 0.0)
+        return min(max(remaining / total, 0.0), 1.0)
 
-    def countdown_label(self) -> Optional[str]:
+    def countdown_label(self, now: Optional[datetime] = None) -> Optional[str]:
         """
-        Human-readable countdown string.
-        e.g. '1h 24m left', '12m left', 'OVERDUE'
+        Human-readable countdown string, same as deepStatus in rules.dart.
+        e.g. 'starts 14:00', 'starts Wed 09:00', '2d 3h left',
+        '1h 24m left', '12m left', 'OVERDUE'
         """
         if not self.has_timer():
             return None
-        remaining = self.seconds_remaining()
+        now = now or datetime.now()
+        start = datetime.fromisoformat(self.started_at)
+        if now < start:
+            return f"starts {start:%H:%M}" if start.date() == now.date() \
+                else f"starts {start:%a %H:%M}"
+        remaining = self.seconds_remaining(now)
         if remaining <= 0:
             return "OVERDUE"
-        hours   = remaining // 3600
+        days    = remaining // 86400
+        hours   = (remaining % 86400) // 3600
         minutes = (remaining % 3600) // 60
+        if days > 0:
+            return f"{days}d {hours}h left"
         if hours > 0:
             return f"{hours}h {minutes:02d}m left"
         return f"{minutes}m left"
 
-    def priority_points(self) -> int:
-        """Points value of this task based on priority."""
-        return {1: 50, 2: 30, 3: 10}.get(self.priority, 10)
+    def window_label(self, now: Optional[datetime] = None) -> Optional[str]:
+        """Deep tasks only: '14:00 → 16:30', with dates when not today."""
+        if self.kind != "deep" or not self.has_timer():
+            return None
+        now = now or datetime.now()
+        start = datetime.fromisoformat(self.started_at)
+        finish = start + timedelta(minutes=self.duration_mins)
+
+        def when(d: datetime) -> str:
+            return f"{d:%H:%M}" if d.date() == now.date() \
+                else f"{d:%a} {d.day} {d:%b %H:%M}"
+        return f"{when(start)} → {when(finish)}"

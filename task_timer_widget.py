@@ -149,6 +149,14 @@ class TaskTimerRow(QWidget):
         self.declining_bar.setVisible(False)
         layout.addWidget(self.declining_bar)
 
+        # deep work only: '14:00 → 16:30'
+        self.lbl_window = QLabel("")
+        self.lbl_window.setFont(get_font(9))
+        self.lbl_window.setStyleSheet(
+            f"color:{rgb(INK_SOFT)};font-family:{FONT_BODY};background:transparent;")
+        self.lbl_window.setVisible(False)
+        layout.addWidget(self.lbl_window)
+
         self.input_duration = QLineEdit()
         self.input_duration.setPlaceholderText(
             "Duration in minutes (e.g. 45), then Enter..."
@@ -174,6 +182,7 @@ class TaskTimerRow(QWidget):
             f"background:{rgb(mark)};border-radius:2px;"
         )
         self.priority_mark.setToolTip(task.priority_label() + " priority")
+        self.btn_timer.setVisible(task.kind != "deep")  # its start/finish is the timer
         self.lbl_title.setText(task.title)
         color = INK_SOFT if task.completed else INK
         self.lbl_title.setStyleSheet(
@@ -190,6 +199,10 @@ class TaskTimerRow(QWidget):
     def _refresh_timer_display(self) -> None:
         if self.task is None:
             return
+
+        window = self.task.window_label()
+        self.lbl_window.setText(window or "")
+        self.lbl_window.setVisible(window is not None)
 
         if not self.task.has_timer():
             self.lbl_countdown.setText("")

@@ -7,7 +7,8 @@
 
 import os
 import time
-from typing import List
+from datetime import datetime
+from typing import List, Optional
 
 import psycopg2
 
@@ -116,6 +117,11 @@ class DatabaseManager:
             );
         """
         self.connection.execute(query)
+        # deep/shallow split: older tasks become shallow
+        self.connection.execute(
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL "
+            "DEFAULT 'shallow' CHECK (kind IN ('deep', 'shallow'));"
+        )
         self.connection.commit()
 
     def _seed_sample_data(self) -> None:
@@ -138,16 +144,18 @@ class DatabaseManager:
         #     )
         #     self.connection.commit()
 
-    def get_top_tasks(self, limit: int = 10) -> List[Task]:
-        """Fetches the top N tasks ordered by priority then completion."""
-        query = """
+    def get_top_tasks(self, kind: str = "shallow", limit: int = 10) -> List[Task]:
+        """Top N tasks of one kind: deep by start time, shallow by priority."""
+        order = "started_at ASC" if kind == "deep" else "priority ASC, completed ASC"
+        query = f"""
             SELECT id, title, priority, completed,
-                   duration_mins, started_at, penalty_applied
+                   duration_mins, started_at, penalty_applied, kind
             FROM tasks
-            ORDER BY priority ASC, completed ASC
+            WHERE kind = ?
+            ORDER BY {order}, id ASC
             LIMIT ?;
         """
-        cursor = self.connection.execute(query, (limit,))
+        cursor = self.connection.execute(query, (kind, limit))
         rows = cursor.fetchall()
         return [
             Task(
@@ -155,7 +163,8 @@ class DatabaseManager:
                 completed=bool(row[3]),
                 duration_mins=row[4],
                 started_at=row[5],
-                penalty_applied=bool(row[6])
+                penalty_applied=bool(row[6]),
+                kind=row[7]
             )
             for row in rows
         ]
@@ -174,19 +183,32 @@ class DatabaseManager:
         )
         self.connection.commit()
 
-    def add_task(self, title: str, priority: int = 2) -> None:
+    def add_task(self, title: str, priority: int = 2,
+                 start: Optional[datetime] = None,
+                 finish: Optional[datetime] = None) -> None:
         """
-        Adds a new task to the database.
-        Prepared for future 'Add Task' UI expansion.
+        Adds a new task. With start and finish it is deep work, otherwise shallow.
 
         Args:
             title:    Task description.
             priority: 1=High, 2=Medium, 3=Low.
+            start, finish: deep work window; finish must be at least a minute later.
         """
-        self.connection.execute(
-            "INSERT INTO tasks (title, priority, completed) VALUES (?, ?, 0);",
-            (title, priority)
-        )
+        if start is None:
+            self.connection.execute(
+                "INSERT INTO tasks (title, priority, completed) VALUES (?, ?, 0);",
+                (title, priority)
+            )
+        else:
+            if finish is None or (finish - start).total_seconds() < 60:
+                raise ValueError("Finish must be after start")
+            self.connection.execute(
+                """INSERT INTO tasks (title, priority, completed, kind,
+                                      started_at, duration_mins)
+                   VALUES (?, ?, 0, 'deep', ?, ?);""",
+                (title, priority, start.isoformat(),
+                 int((finish - start).total_seconds() // 60))
+            )
         self.connection.commit()
     def delete_task(self, task_id: int) -> None:
         """

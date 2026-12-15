@@ -8,14 +8,15 @@ from typing import List, Tuple
 from PyQt6.QtCore import (
     Qt, QTimer, QPoint, QRectF, QPropertyAnimation, QEasingCurve,
     QParallelAnimationGroup, QSequentialAnimationGroup, QVariantAnimation,
-    pyqtProperty
+    pyqtProperty, QDateTime, QTime
 )
 from PyQt6.QtGui import (
     QColor, QPainter, QPen, QBrush, QFont, QPainterPath, QLinearGradient
 )
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QApplication,
-    QSizePolicy, QLineEdit, QPushButton, QGraphicsOpacityEffect
+    QSizePolicy, QLineEdit, QPushButton, QGraphicsOpacityEffect,
+    QDateTimeEdit, QToolTip
 )
 
 from task_timer_widget import TaskTimerRow
@@ -266,8 +267,37 @@ class OverlayWindow(QWidget):
         left_col = QVBoxLayout()
         left_col.setSpacing(6)
 
+        # Deep work: the section you add into decides the task's kind
+        row_deep = QHBoxLayout()
+        row_deep.addWidget(self._make_label("Deep work", 13, TERRACOTTA,
+                                            bold=True, display=True))
+        row_deep.addStretch()
+        self.btn_add_deep = self._round_btn("+", TERRACOTTA, 24)
+        self.btn_add_deep.clicked.connect(self._toggle_deep_input)
+        row_deep.addWidget(self.btn_add_deep)
+        left_col.addLayout(row_deep)
+
+        self.deep_box = QWidget()
+        box = QVBoxLayout(self.deep_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(4)
+        self.input_deep = self._make_input("Deep task, then 1/2/3, Enter...", TERRACOTTA)
+        self.input_deep.setVisible(True)
+        self.input_deep.returnPressed.connect(self._submit_deep_task)
+        box.addWidget(self.input_deep)
+        row_times = QHBoxLayout()
+        self.dt_start, self.dt_finish = self._make_datetime(), self._make_datetime()
+        row_times.addWidget(self.dt_start, 1)
+        row_times.addWidget(self._make_label("→", 11, INK_SOFT), 0)
+        row_times.addWidget(self.dt_finish, 1)
+        box.addLayout(row_times)
+        self.deep_box.setVisible(False)
+        left_col.addWidget(self.deep_box)
+
+        self._deep_rows = [self._task_row(left_col) for _ in range(10)]
+
         row_th = QHBoxLayout()
-        row_th.addWidget(self._make_label("Tasks", 13, TERRACOTTA,
+        row_th.addWidget(self._make_label("Shallow work", 13, TERRACOTTA,
                                           bold=True, display=True))
         row_th.addStretch()
         self.btn_add_task = self._round_btn("+", TERRACOTTA, 24)
@@ -279,15 +309,9 @@ class OverlayWindow(QWidget):
         self.input_new_task.returnPressed.connect(self._submit_new_task)
         left_col.addWidget(self.input_new_task)
 
-        self._task_rows: List[TaskTimerRow] = []
+        self._shallow_rows = [self._task_row(left_col) for _ in range(10)]
+        self._task_rows: List[TaskTimerRow] = self._deep_rows + self._shallow_rows
         self._current_tasks: List[Task] = []
-        for _ in range(10):
-            row = TaskTimerRow(
-                on_click=self._on_task_completed,
-                on_set_time=self._on_set_task_time
-            )
-            self._task_rows.append(row)
-            left_col.addWidget(row)
 
         left_col.addWidget(self._divider())
 
@@ -552,10 +576,12 @@ class OverlayWindow(QWidget):
             self.lbl_remaining.setText(
                 f"{remaining // 3600}h {(remaining % 3600) // 60:02d}m")
 
-            self._current_tasks = self.db.get_top_tasks(limit=10)
-            for i, row in enumerate(self._task_rows):
-                row.load_task(self._current_tasks[i]
-                              if i < len(self._current_tasks) else None)
+            deep = self.db.get_top_tasks("deep")
+            shallow = self.db.get_top_tasks("shallow")
+            self._current_tasks = deep + shallow
+            for rows, tasks in ((self._deep_rows, deep), (self._shallow_rows, shallow)):
+                for i, row in enumerate(rows):
+                    row.load_task(tasks[i] if i < len(tasks) else None)
             for row in self._task_rows:
                 row.tick()
 
@@ -580,7 +606,7 @@ class OverlayWindow(QWidget):
         if row is None or getattr(row, "_is_fading", False):
             return
         row._is_fading = True
-        self.points.award_points(task.priority)
+        self.points.award_points(task.priority, task.kind)
         self._update_points_display()
         self._fade_out_and_delete(row, task_id)
 
@@ -625,15 +651,51 @@ class OverlayWindow(QWidget):
     def _toggle_add_input(self) -> None:
         self._slide_toggle(self.input_new_task)
 
-    def _submit_new_task(self) -> None:
-        raw = self.input_new_task.text().strip()
-        if not raw:
-            return
+    def _task_row(self, layout: QVBoxLayout) -> TaskTimerRow:
+        row = TaskTimerRow(on_click=self._on_task_completed,
+                           on_set_time=self._on_set_task_time)
+        layout.addWidget(row)
+        return row
+
+    @staticmethod
+    def _split_priority(raw: str) -> Tuple[str, int]:
+        """'Title 1' → ('Title', 1); without a trailing 1/2/3 it's medium."""
+        raw = raw.strip()
         parts = raw.rsplit(" ", 1)
         if len(parts) == 2 and parts[1] in ("1", "2", "3"):
-            title, priority = parts[0].strip(), int(parts[1])
-        else:
-            title, priority = raw, 2
+            return parts[0].strip(), int(parts[1])
+        return raw, 2
+
+    def _toggle_deep_input(self) -> None:
+        show = not self.deep_box.isVisible()
+        self.deep_box.setVisible(show)
+        if show:
+            now = QDateTime.currentDateTime()
+            start = QDateTime(now.date(), QTime(now.time().hour(), 0)).addSecs(3600)
+            self.dt_start.setDateTime(start)  # next full hour → one hour later
+            self.dt_finish.setDateTime(start.addSecs(3600))
+            self.input_deep.clear()
+            self.input_deep.setFocus()
+            fade_in(self.deep_box, duration=DUR_MED)
+
+    def _submit_deep_task(self) -> None:
+        title, priority = self._split_priority(self.input_deep.text())
+        if not title:
+            return
+        start = self.dt_start.dateTime().toPyDateTime()
+        finish = self.dt_finish.dateTime().toPyDateTime()
+        if finish <= start:
+            QToolTip.showText(
+                self.dt_finish.mapToGlobal(QPoint(0, self.dt_finish.height())),
+                "Finish must be after start", self.dt_finish)
+            return
+        self.db.add_task(title, priority, start, finish)
+        self.input_deep.clear()
+        self.deep_box.setVisible(False)
+        self._refresh()
+
+    def _submit_new_task(self) -> None:
+        title, priority = self._split_priority(self.input_new_task.text())
         if title:
             self.db.add_task(title, priority)
             self.input_new_task.clear()
@@ -734,6 +796,18 @@ class OverlayWindow(QWidget):
             f"padding:4px 10px;font-size:9pt;font-family:{FONT_BODY};}}"
         )
         e.setVisible(False)
+        return e
+
+    @staticmethod
+    def _make_datetime() -> QDateTimeEdit:
+        e = QDateTimeEdit()
+        e.setCalendarPopup(True)  # click the date to pick another day
+        e.setDisplayFormat("ddd d MMM  HH:mm")
+        e.setStyleSheet(
+            f"QDateTimeEdit{{color:{rgb(INK)};background:{rgb(CREAM_DARK)};"
+            f"border:2px solid {rgb(TERRACOTTA)};border-radius:10px;"
+            f"padding:3px 8px;font-size:9pt;font-family:{FONT_BODY};}}"
+        )
         return e
 
     @staticmethod
