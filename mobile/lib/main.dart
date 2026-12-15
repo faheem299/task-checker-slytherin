@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'data.dart';
 import 'journal_page.dart';
 import 'log_page.dart';
+import 'opening.dart';
 import 'planner_page.dart';
 import 'theme.dart';
 import 'today_page.dart';
@@ -25,20 +26,22 @@ class OverlayApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'New day',
         theme: appTheme,
-        home: _url.isEmpty
-            ? const Scaffold(
-                body: Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text('This build has no Supabase keys.\n'
-                        'Build with --dart-define-from-file=supabase.json (see SETUP.md).'),
+        home: Opening(
+          child: _url.isEmpty
+              ? const Scaffold(
+                  body: Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text('This build has no Supabase keys.\n'
+                          'Build with --dart-define-from-file=supabase.json (see SETUP.md).'),
+                    ),
                   ),
+                )
+              : StreamBuilder<AuthState>(
+                  stream: db.auth.onAuthStateChange,
+                  builder: (_, _) => db.auth.currentSession == null ? const LoginPage() : const HomeShell(),
                 ),
-              )
-            : StreamBuilder<AuthState>(
-                stream: db.auth.onAuthStateChange,
-                builder: (_, _) => db.auth.currentSession == null ? const LoginPage() : const HomeShell(),
-              ),
+        ),
       );
 }
 
