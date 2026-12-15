@@ -207,7 +207,7 @@ class OverlayWindow(QWidget):
         )
         hb = QHBoxLayout(self.header_band)
         hb.setContentsMargins(18, 8, 18, 8)
-        self.lbl_header = self._make_label("⛵  Today's Quest", 18, CREAM,
+        self.lbl_header = self._make_label("Today's Quest", 18, CREAM,
                                            bold=True, display=True)
         self.lbl_time = self._make_label("--:--", 20, MUSTARD,
                                          bold=True, display=True)
@@ -227,13 +227,7 @@ class OverlayWindow(QWidget):
         self.lbl_points.setAlignment(Qt.AlignmentFlag.AlignRight |
                                      Qt.AlignmentFlag.AlignVCenter)
         self._style_points(0)
-        self.btn_stats = QPushButton("📊")
-        self.btn_stats.setFixedSize(26, 24)
-        self.btn_stats.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_stats.setStyleSheet(
-            "QPushButton{background:transparent;border:none;font-size:11pt;}"
-            f"QPushButton:hover{{background:{rgb(MUSTARD, 90)};border-radius:6px;}}"
-        )
+        self.btn_stats = self._chart_btn("week")
         self.btn_stats.clicked.connect(self._open_stats_popup)
         row_points.addWidget(self.lbl_points)
         row_points.addWidget(self.btn_stats)
@@ -273,7 +267,7 @@ class OverlayWindow(QWidget):
         left_col.setSpacing(6)
 
         row_th = QHBoxLayout()
-        row_th.addWidget(self._make_label("⚡  Tasks", 13, TERRACOTTA,
+        row_th.addWidget(self._make_label("Tasks", 13, TERRACOTTA,
                                           bold=True, display=True))
         row_th.addStretch()
         self.btn_add_task = self._round_btn("+", TERRACOTTA, 24)
@@ -299,7 +293,7 @@ class OverlayWindow(QWidget):
 
         # Book tracker
         row_book = QHBoxLayout()
-        row_book.addWidget(self._make_label("📚  Pages today", 10, INK_SOFT))
+        row_book.addWidget(self._make_label("Pages today", 10, INK_SOFT))
         row_book.addStretch()
         self.lbl_book_count = self._make_label("0", 10, MUSTARD, bold=True)
         self.btn_book_add = self._round_btn("+", MUSTARD, 22)
@@ -315,7 +309,7 @@ class OverlayWindow(QWidget):
 
         # Work tracker
         row_work = QHBoxLayout()
-        row_work.addWidget(self._make_label("💼  Work today", 10, INK_SOFT))
+        row_work.addWidget(self._make_label("Work today", 10, INK_SOFT))
         row_work.addStretch()
         self.lbl_work_count = self._make_label("0m", 10, TEAL, bold=True)
         self.btn_work_add = self._round_btn("+", TEAL, 22)
@@ -343,7 +337,7 @@ class OverlayWindow(QWidget):
         right_col = QVBoxLayout()
         right_col.setSpacing(6)
         self.lbl_cal_header = self._make_label(
-            "📅  " + datetime.now().strftime("%B %Y"), 11, TERRACOTTA,
+            datetime.now().strftime("%B %Y"), 11, TERRACOTTA,
             bold=True, display=True)
         self.lbl_cal_header.setAlignment(Qt.AlignmentFlag.AlignCenter)
         right_col.addWidget(self.lbl_cal_header)
@@ -362,11 +356,11 @@ class OverlayWindow(QWidget):
         outer.addWidget(self._divider())
         row_btn = QHBoxLayout()
         specs = [
-            ("📔  Diary",    TERRACOTTA, CREAM, self._open_diary),
-            ("💭  Thoughts", TEAL,       CREAM, self._open_thoughts),
-            ("৳  Money",     MUSTARD,    INK,   self._open_money),
-            ("📚  Study",    SLATE,      CREAM, self._open_study),
-            ("🗓  Planner",  SKY,        INK,   self._open_planner),
+            ("Diary",    TERRACOTTA, CREAM, self._open_diary),
+            ("Thoughts", TEAL,       CREAM, self._open_thoughts),
+            ("Money",    MUSTARD,    INK,   self._open_money),
+            ("Study",    SLATE,      CREAM, self._open_study),
+            ("Planner",  SKY,        INK,   self._open_planner),
         ]
         self.btn_diary = self.btn_thoughts = self.btn_money = None
         self.btn_study = self.btn_planner = None
@@ -379,7 +373,7 @@ class OverlayWindow(QWidget):
             row_btn.addStretch()
         outer.addLayout(row_btn)
 
-        self.lbl_footer = self._make_label("▸ Press Ctrl+Q to quit", 8, INK_SOFT)
+        self.lbl_footer = self._make_label("Ctrl+Q to quit", 8, INK_SOFT)
         self.lbl_footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         outer.addWidget(self.lbl_footer)
 
@@ -574,7 +568,7 @@ class OverlayWindow(QWidget):
             traceback.print_exc()
 
         if hasattr(self, "calendar_widget"):
-            self.lbl_cal_header.setText("📅  " + datetime.now().strftime("%B %Y"))
+            self.lbl_cal_header.setText(datetime.now().strftime("%B %Y"))
             self.calendar_widget.update()
 
     # ── Tasks ─────────────────────────────────────────────────
@@ -716,13 +710,17 @@ class OverlayWindow(QWidget):
         return b
 
     @staticmethod
-    def _chart_btn() -> QPushButton:
-        b = QPushButton("📊")
-        b.setFixedSize(26, 24)
+    def _chart_btn(text: str = "7d") -> QPushButton:
+        b = QPushButton(text)
+        b.setFixedHeight(22)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setToolTip("Last 7 days")
         b.setStyleSheet(
-            "QPushButton{background:transparent;border:none;font-size:10pt;}"
-            f"QPushButton:hover{{background:{rgb(MUSTARD, 90)};border-radius:6px;}}"
+            f"QPushButton{{color:{rgb(INK_SOFT)};background:transparent;"
+            f"border:none;font-size:8pt;font-weight:bold;padding:0 6px;"
+            f"text-decoration:underline;font-family:{FONT_BODY};}}"
+            f"QPushButton:hover{{color:{rgb(INK)};background:{rgb(MUSTARD, 90)};"
+            f"border-radius:6px;}}"
         )
         return b
 

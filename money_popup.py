@@ -37,7 +37,7 @@ class MoneyPopup(QWidget):
     def __init__(self, money: MoneyManager) -> None:
         super().__init__()
         self.money = money
-        self.setWindowTitle("৳  Money Manager")
+        self.setWindowTitle("Money")
         self.setMinimumSize(480, 600)
         self.setWindowFlags(
             Qt.WindowType.Window |
@@ -52,7 +52,7 @@ class MoneyPopup(QWidget):
         root.setContentsMargins(18, 16, 18, 16)
         root.setSpacing(12)
 
-        root.addWidget(header("৳  Money Manager", color=MUSTARD.darker(125)))
+        root.addWidget(header("Money", color=MUSTARD.darker(125)))
 
         # ── Balance card ──────────────────────────────────────
         balance_card = QWidget()
@@ -60,7 +60,7 @@ class MoneyPopup(QWidget):
         balance_layout = QVBoxLayout(balance_card)
         balance_layout.setContentsMargins(16, 12, 16, 12)
 
-        balance_layout.addWidget(label("Current Balance", size=9,
+        balance_layout.addWidget(label("Balance", size=9,
                                        color=INK_SOFT))
         self.lbl_balance = label("৳0.00", size=26, bold=True, color=TEAL,
                                  display=True)
@@ -68,9 +68,9 @@ class MoneyPopup(QWidget):
         balance_layout.addWidget(self.lbl_balance)
 
         today_row = QHBoxLayout()
-        self.lbl_today_in  = label("↑ Today: ৳0.00", size=9, bold=True,
+        self.lbl_today_in  = label("In today: ৳0.00", size=9, bold=True,
                                    color=TEAL)
-        self.lbl_today_out = label("↓ Today: ৳0.00", size=9, bold=True,
+        self.lbl_today_out = label("Out today: ৳0.00", size=9, bold=True,
                                    color=TERRACOTTA)
         today_row.addWidget(self.lbl_today_in)
         today_row.addStretch()
@@ -85,7 +85,7 @@ class MoneyPopup(QWidget):
         input_layout.setContentsMargins(14, 12, 14, 12)
         input_layout.setSpacing(8)
 
-        input_layout.addWidget(label("Add Transaction", size=11, bold=True,
+        input_layout.addWidget(label("New entry", size=11, bold=True,
                                      color=TERRACOTTA, display=True))
 
         self.input_label = QLineEdit()
@@ -103,11 +103,11 @@ class MoneyPopup(QWidget):
             lambda: self._submit(income=True)
         )
 
-        self.btn_income = button("+ Income", TEAL, CREAM, size=10)
+        self.btn_income = button("Income", TEAL, CREAM, size=10)
         self.btn_income.setFixedHeight(34)
         self.btn_income.clicked.connect(lambda: self._submit(income=True))
 
-        self.btn_expense = button("− Expense", TERRACOTTA, CREAM, size=10)
+        self.btn_expense = button("Expense", TERRACOTTA, CREAM, size=10)
         self.btn_expense.setFixedHeight(34)
         self.btn_expense.clicked.connect(lambda: self._submit(income=False))
 
@@ -118,7 +118,7 @@ class MoneyPopup(QWidget):
         root.addWidget(input_card)
 
         # ── Transaction log ───────────────────────────────────
-        root.addWidget(label("Transaction Log", size=11, bold=True,
+        root.addWidget(label("History", size=11, bold=True,
                              color=TERRACOTTA, display=True))
 
         self.scroll = QScrollArea()
@@ -144,7 +144,7 @@ class MoneyPopup(QWidget):
                                      userData=(d.year, d.month))
             d = (d - timedelta(days=1)).replace(day=1)
 
-        self.btn_export = button("📄 Export Report", MUSTARD, INK)
+        self.btn_export = button("Export PDF", MUSTARD, INK)
         self.btn_export.clicked.connect(self._export_report)
 
         report_row.addWidget(label("Export:", size=9, color=INK_SOFT))
@@ -168,8 +168,8 @@ class MoneyPopup(QWidget):
                         if t.amount > 0 and t.created_at[:10] == today)
         today_out = sum(abs(t.amount) for t in all_t
                         if t.amount < 0 and t.created_at[:10] == today)
-        self.lbl_today_in.setText(f"↑ Today: ৳{today_in:,.2f}")
-        self.lbl_today_out.setText(f"↓ Today: ৳{today_out:,.2f}")
+        self.lbl_today_in.setText(f"In today: ৳{today_in:,.2f}")
+        self.lbl_today_out.setText(f"Out today: ৳{today_out:,.2f}")
 
         while self.log_layout.count() > 1:
             item = self.log_layout.takeAt(0)
@@ -209,7 +209,7 @@ class MoneyPopup(QWidget):
         lbl_amt = label(t.display_amount(), size=11, bold=True, color=color)
         lbl_amt.setAlignment(Qt.AlignmentFlag.AlignRight)
 
-        btn_del = QPushButton("✕")
+        btn_del = QPushButton("×")
         btn_del.setFixedSize(20, 20)
         btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_del.setStyleSheet(ghost_button_style(TERRACOTTA, size=9))
@@ -232,7 +232,7 @@ class MoneyPopup(QWidget):
             amount = float(amount_text.replace(",", ""))
         except ValueError:
             self.input_amount.clear()
-            self.input_amount.setPlaceholderText("Invalid amount — numbers only")
+            self.input_amount.setPlaceholderText("Numbers only")
             return
 
         if income:
@@ -256,8 +256,8 @@ class MoneyPopup(QWidget):
         year, month = data
         filepath = self.money.export_monthly_report(year, month)
 
-        self.btn_export.setText("✅  PDF Saved!")
-        QTimer.singleShot(2500, lambda: self.btn_export.setText("📄 Export Report"))
+        self.btn_export.setText("Saved")
+        QTimer.singleShot(2500, lambda: self.btn_export.setText("Export PDF"))
 
         import subprocess
         subprocess.Popen(f'explorer /select,"{filepath}"')

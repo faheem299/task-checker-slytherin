@@ -44,7 +44,7 @@ class DailyStatsManager:
 
         self.connection.execute(
             "INSERT INTO daily_points (day, points) VALUES (?, ?) "
-            "ON CONFLICT(day) DO UPDATE SET points = points + excluded.points;",
+            "ON CONFLICT(day) DO UPDATE SET points = daily_points.points + excluded.points;",
             (today_str, amount)
         )
         self.connection.commit()

@@ -41,7 +41,7 @@ class PointsManager:
             );
         """)
         self.connection.execute(
-            "INSERT OR IGNORE INTO score (id, total) VALUES (1, 0);"
+            "INSERT INTO score (id, total) VALUES (1, 0) ON CONFLICT DO NOTHING;"
         )
         self.connection.commit()
 

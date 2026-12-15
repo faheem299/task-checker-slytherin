@@ -73,7 +73,7 @@ class DiaryPopup(QWidget):
         self.journal          = journal
         self.on_points_earned = on_points_earned
 
-        self.setWindowTitle("📔  Diary")
+        self.setWindowTitle("Diary")
         self.setMinimumSize(500, 620)
         self.setWindowFlags(
             Qt.WindowType.Window |
@@ -88,7 +88,7 @@ class DiaryPopup(QWidget):
         root.setContentsMargins(18, 16, 18, 16)
         root.setSpacing(10)
 
-        root.addWidget(header("📔  Diary"))
+        root.addWidget(header("Diary"))
 
         # ── Past entries ──────────────────────────────────────
         self.scroll_area, self.entries_layout = _scroll_list()
@@ -123,7 +123,7 @@ class DiaryPopup(QWidget):
         footer = QHBoxLayout()
         self.lbl_points_preview = label("Points: 50", size=10, bold=True,
                                         color=TEAL)
-        self.btn_save = button("💾  Save Entry", TERRACOTTA, CREAM, size=10)
+        self.btn_save = button("Save entry", TERRACOTTA, CREAM, size=10)
         self.btn_save.setFixedHeight(34)
         self.btn_save.clicked.connect(self._save_entry)
         footer.addWidget(self.lbl_points_preview)
@@ -225,7 +225,7 @@ class ThoughtsPopup(QWidget):
         super().__init__()
         self.journal = journal
 
-        self.setWindowTitle("💭  Thoughts & Events")
+        self.setWindowTitle("Thoughts")
         self.setMinimumSize(420, 500)
         self.setWindowFlags(
             Qt.WindowType.Window |
@@ -240,9 +240,9 @@ class ThoughtsPopup(QWidget):
         root.setContentsMargins(18, 16, 18, 16)
         root.setSpacing(10)
 
-        root.addWidget(header("💭  Thoughts & Upcoming Events", size=13,
+        root.addWidget(header("Thoughts & upcoming", size=13,
                               color=TEAL))
-        root.addWidget(label("Brain dump — no pressure, no points.",
+        root.addWidget(label("Quick notes and things coming up.",
                              size=9, color=INK_SOFT))
 
         # ── Input row ─────────────────────────────────────────
@@ -298,7 +298,7 @@ class ThoughtsPopup(QWidget):
         text_col.addWidget(lbl_content)
         text_col.addWidget(label(thought.date_label(), size=8, color=INK_SOFT))
 
-        btn_del = QPushButton("✕")
+        btn_del = QPushButton("×")
         btn_del.setFixedSize(24, 24)
         btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_del.setStyleSheet(ghost_button_style(TERRACOTTA))

@@ -22,7 +22,7 @@ def main() -> None:
         priority = int(priority_input) if priority_input else 2
 
     db.add_task(title, priority)
-    print(f"✅ Added: '{title}' (priority {priority})")
+    print(f"Added: '{title}' (priority {priority})")
     db.close()
 
 

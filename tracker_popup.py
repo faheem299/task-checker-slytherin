@@ -139,7 +139,7 @@ class BookPagesPopup(BaseChartPopup):
 
     def __init__(self, data: List[Tuple[str, int]]) -> None:
         super().__init__(
-            title="📚  Book Pages (Last 7 Days)",
+            title="Pages read, last 7 days",
             data=data,
             bar_color=MUSTARD,
             value_formatter=lambda v: f"{v}p",
@@ -152,7 +152,7 @@ class WorkHoursPopup(BaseChartPopup):
 
     def __init__(self, data: List[Tuple[str, int]]) -> None:
         super().__init__(
-            title="💼  Work Hours (Last 7 Days)",
+            title="Work, last 7 days",
             data=data,
             bar_color=TEAL,
             value_formatter=_fmt_minutes,

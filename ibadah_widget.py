@@ -196,7 +196,7 @@ class IbadahSectionWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
 
-        layout.addWidget(label("🌿  Daily Ibadah", size=13, bold=True,
+        layout.addWidget(label("Daily Ibadah", size=13, bold=True,
                                color=TERRACOTTA, display=True))
 
         for item in self.ibadah.get_today_items():

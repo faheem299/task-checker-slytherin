@@ -182,7 +182,7 @@ class WeeklyPlannerPopup(QWidget):
         self._ref_date   = date.today()
         self._week_dates = []
 
-        self.setWindowTitle("🗓  Weekly Planner")
+        self.setWindowTitle("Weekly Planner")
         self.setMinimumSize(900, 560)
         self.resize(1000, 620)
         self.setWindowFlags(
@@ -203,15 +203,15 @@ class WeeklyPlannerPopup(QWidget):
 
         def nav_btn(text: str) -> QPushButton:
             b = QPushButton(text)
-            b.setFixedSize(34, 32)
+            b.setFixedHeight(32)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setStyleSheet(button_style(SKY, INK, size=10)
-                            + "QPushButton{padding:0;}")
+                            + "QPushButton{padding:0 10px;}")
             return b
 
-        btn_prev = nav_btn("◀")
+        btn_prev = nav_btn("Prev")
         btn_prev.clicked.connect(self._prev_week)
-        btn_next = nav_btn("▶")
+        btn_next = nav_btn("Next")
         btn_next.clicked.connect(self._next_week)
 
         self.lbl_week = label("", size=12, bold=True, color=INK, display=True)
@@ -223,7 +223,7 @@ class WeeklyPlannerPopup(QWidget):
 
         header_row.addWidget(btn_prev)
         header_row.addStretch()
-        header_row.addWidget(header("🗓  Weekly Planner", size=14, color=TEAL))
+        header_row.addWidget(header("Weekly Planner", size=14, color=TEAL))
         header_row.addStretch()
         header_row.addWidget(self.lbl_week)
         header_row.addStretch()
@@ -274,10 +274,10 @@ class WeeklyPlannerPopup(QWidget):
         if total_items > 0:
             pct = int(done_items / total_items * 100)
             self.lbl_stats.setText(
-                f"{done_items}/{total_items} items done this week  ({pct}% complete)"
+                f"{done_items} of {total_items} done this week ({pct}%)"
             )
         else:
-            self.lbl_stats.setText("No items planned yet — add some below each day")
+            self.lbl_stats.setText("Nothing planned yet")
 
     def _on_add(self, day_date: date, content: str) -> None:
         self.planner.add_item(day_date, content)

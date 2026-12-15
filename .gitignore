@@ -1,0 +1,3 @@
+# secrets: database password / project keys
+db_url.txt
+mobile/supabase.json

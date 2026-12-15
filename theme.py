@@ -59,7 +59,7 @@ def label(text: str, size: int = 9, bold: bool = False,
 
 
 def header(text: str, size: int = 14, color: QColor = TERRACOTTA) -> QLabel:
-    """Big hand-drawn style heading, like '⛵ Today's Quest'."""
+    """Big hand-drawn style heading, like the main page title."""
     return label(text, size=size, bold=True, color=color, display=True)
 
 
@@ -133,7 +133,7 @@ def button(text: str, bg: QColor = TEAL, fg: QColor = CREAM,
 
 
 def ghost_button_style(color: QColor = TERRACOTTA, size: int = 10) -> str:
-    """Borderless icon button (✕, ×, etc.)."""
+    """Borderless small text button (e.g. the × delete button)."""
     return (
         f"QPushButton{{color:{rgb(color, 170)};background:transparent;"
         f"border:none;font-size:{size}pt;font-weight:bold;}}"

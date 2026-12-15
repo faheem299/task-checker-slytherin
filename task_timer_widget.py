@@ -84,10 +84,10 @@ class DecliningBar(QWidget):
 class TaskTimerRow(QWidget):
     """
     A single task row widget containing:
-      - Status icon + title
+      - Priority stripe + title
       - Countdown label (e.g. '1h 20m left' or 'OVERDUE')
       - Declining bar (only shown when a timer is active)
-      - Hidden input for setting duration (click the ⏱ icon)
+      - Hidden input for setting duration (click "timer")
 
     on_click   : called when user left-clicks the title (complete the task)
     on_set_time: called with (task_id, duration_mins) when user sets a timer
@@ -127,13 +127,18 @@ class TaskTimerRow(QWidget):
             f"color:{rgb(INK_SOFT)};background:transparent;"
         )
 
-        self.btn_timer = QLabel("⏱")
-        self.btn_timer.setFont(get_font(11))
+        self.btn_timer = QLabel("timer")
+        self.btn_timer.setFont(get_font(8))
         self.btn_timer.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_timer.setStyleSheet("background:transparent;")
+        self.btn_timer.setStyleSheet(
+            f"color:{rgb(INK_SOFT)};background:transparent;text-decoration:underline;")
         self.btn_timer.setToolTip("Set timer (click)")
         self.btn_timer.mousePressEvent = self._on_timer_icon_click
 
+        # thin coloured stripe shows priority (high / medium / low)
+        self.priority_mark = QLabel()
+        self.priority_mark.setFixedSize(4, 18)
+        top.addWidget(self.priority_mark)
         top.addWidget(self.lbl_title, stretch=1)
         top.addWidget(self.lbl_countdown)
         top.addWidget(self.btn_timer)
@@ -164,8 +169,12 @@ class TaskTimerRow(QWidget):
             return
         self.setVisible(True)
 
-        dot = "🟢" if task.priority == 1 else "🟡" if task.priority == 2 else "🔵"
-        self.lbl_title.setText(f"{task.status_icon()}  {task.title}  {dot}")
+        mark = {1: TERRACOTTA, 2: MUSTARD}.get(task.priority, TEAL)
+        self.priority_mark.setStyleSheet(
+            f"background:{rgb(mark)};border-radius:2px;"
+        )
+        self.priority_mark.setToolTip(task.priority_label() + " priority")
+        self.lbl_title.setText(task.title)
         color = INK_SOFT if task.completed else INK
         self.lbl_title.setStyleSheet(
             f"color:{rgb(color)};font-family:{FONT_BODY};background:transparent;"
@@ -185,7 +194,8 @@ class TaskTimerRow(QWidget):
         if not self.task.has_timer():
             self.lbl_countdown.setText("")
             self.declining_bar.setVisible(False)
-            self.btn_timer.setStyleSheet("background:transparent;")
+            self.btn_timer.setStyleSheet(
+            f"color:{rgb(INK_SOFT)};background:transparent;text-decoration:underline;")
             return
 
         fraction = self.task.timer_fraction()
@@ -199,7 +209,7 @@ class TaskTimerRow(QWidget):
         self.declining_bar.setVisible(True)
         self.declining_bar.set_fraction(fraction or 0.0)
         self.btn_timer.setStyleSheet(
-            f"color:{rgb(text_col)};background:transparent;"
+            f"color:{rgb(text_col)};background:transparent;text-decoration:underline;"
         )
 
     def _on_title_click(self, event) -> None:
