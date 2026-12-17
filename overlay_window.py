@@ -16,7 +16,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QApplication,
     QSizePolicy, QLineEdit, QPushButton, QGraphicsOpacityEffect,
-    QDateTimeEdit, QToolTip
+    QDateTimeEdit, QToolTip, QScrollArea
 )
 
 from task_timer_widget import TaskTimerRow
@@ -34,14 +34,15 @@ from money import MoneyManager
 from money_popup import MoneyPopup
 from points import PointsManager
 from database import DatabaseManager
-from models import Task
+from models import Task, split_priority
 
 
 # ── Palette (shared with every popup via theme.py) ────────────
 from theme import (
     CREAM, CREAM_DARK, SLATE, TERRACOTTA, TEAL, MUSTARD, SKY,
-    INK, INK_SOFT, SHADOW, FONT_DISPLAY, FONT_BODY, rgb
+    INK, INK_SOFT, SHADOW, FONT_DISPLAY, FONT_BODY, rgb, scrollbar_style
 )
+from routine import shown_day
 
 # ── Shared animation timings (tune here) ──────────────────────
 DUR_SLOW   = 700
@@ -154,6 +155,7 @@ class SmoothCounter(QLabel):
 class OverlayWindow(QWidget):
     PANEL_WIDTH  = 1200
     PANEL_HEIGHT = 900
+    MAX_TASKS    = 30   # rows per section; the left side scrolls
     MARGIN       = 20
 
     def __init__(self, db: DatabaseManager) -> None:
@@ -294,7 +296,7 @@ class OverlayWindow(QWidget):
         self.deep_box.setVisible(False)
         left_col.addWidget(self.deep_box)
 
-        self._deep_rows = [self._task_row(left_col) for _ in range(10)]
+        self._deep_rows = [self._task_row(left_col) for _ in range(self.MAX_TASKS)]
 
         row_th = QHBoxLayout()
         row_th.addWidget(self._make_label("Shallow work", 13, TERRACOTTA,
@@ -309,7 +311,7 @@ class OverlayWindow(QWidget):
         self.input_new_task.returnPressed.connect(self._submit_new_task)
         left_col.addWidget(self.input_new_task)
 
-        self._shallow_rows = [self._task_row(left_col) for _ in range(10)]
+        self._shallow_rows = [self._task_row(left_col) for _ in range(self.MAX_TASKS)]
         self._task_rows: List[TaskTimerRow] = self._deep_rows + self._shallow_rows
         self._current_tasks: List[Task] = []
 
@@ -369,9 +371,29 @@ class OverlayWindow(QWidget):
         self.calendar_widget.setMinimumWidth(220)
         self.calendar_widget.setMinimumHeight(420)
         right_col.addWidget(self.calendar_widget)
+
+        # class routine under the calendar
+        right_col.addWidget(self._divider())
+        self.lbl_routine = self._make_label("", 11, TERRACOTTA, bold=True, display=True)
+        right_col.addWidget(self.lbl_routine)
+        self.routine_box = QVBoxLayout()
+        self.routine_box.setSpacing(2)
+        right_col.addLayout(self.routine_box)
         right_col.addStretch()
 
-        two_col.addLayout(left_col, stretch=3)
+        # left side scrolls when the tasks + ibadah don't fit
+        left_box = QWidget()
+        left_box.setLayout(left_col)
+        left_scroll = QScrollArea()
+        left_scroll.setWidget(left_box)
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        left_scroll.setStyleSheet(
+            "QScrollArea{border:none;background:transparent;}"
+            "QScrollArea > QWidget > QWidget{background:transparent;}"
+            + scrollbar_style())
+        two_col.addWidget(left_scroll, stretch=3)
         two_col.addWidget(self._vertical_divider())
         two_col.addLayout(right_col, stretch=2)
         outer.addLayout(two_col)
@@ -447,7 +469,9 @@ class OverlayWindow(QWidget):
             self._planner_popup.raise_()
             return
         self._planner_popup = WeeklyPlannerPopup(
-            planner=self.planner, on_points_changed=self._on_planner_points)
+            planner=self.planner, db=self.db,
+            on_points_changed=self._on_planner_points,
+            on_tasks_changed=self._refresh)
         self._planner_popup.show()
         self._animate_popup(self._planner_popup)
 
@@ -576,8 +600,8 @@ class OverlayWindow(QWidget):
             self.lbl_remaining.setText(
                 f"{remaining // 3600}h {(remaining % 3600) // 60:02d}m")
 
-            deep = self.db.get_top_tasks("deep")
-            shallow = self.db.get_top_tasks("shallow")
+            deep = self.db.get_top_tasks("deep", self.MAX_TASKS)
+            shallow = self.db.get_top_tasks("shallow", self.MAX_TASKS)
             self._current_tasks = deep + shallow
             for rows, tasks in ((self._deep_rows, deep), (self._shallow_rows, shallow)):
                 for i, row in enumerate(rows):
@@ -596,6 +620,27 @@ class OverlayWindow(QWidget):
         if hasattr(self, "calendar_widget"):
             self.lbl_cal_header.setText(datetime.now().strftime("%B %Y"))
             self.calendar_widget.update()
+            self._update_routine()
+
+    def _update_routine(self) -> None:
+        """Today's classes (the live one highlighted), or the next class day's."""
+        now = datetime.now()
+        day, classes = shown_day(now)
+        is_today = day == now.date()
+        self.lbl_routine.setText("Classes today" if is_today else f"Classes · {day:%A}")
+        while self.routine_box.count():
+            w = self.routine_box.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        for c in classes:
+            live = is_today and c.start <= now.time() < c.end
+            past = is_today and now.time() >= c.end
+            text = f"{c.start:%H:%M}–{c.end:%H:%M}   {c.code}   {c.teachers} · {c.room}"
+            self.routine_box.addWidget(self._make_label(
+                text + ("   ← now" if live else ""), 9,
+                TERRACOTTA if live else INK_SOFT if past else INK, bold=live))
+        if not classes:
+            self.routine_box.addWidget(self._make_label("No classes", 9, INK_SOFT))
 
     # ── Tasks ─────────────────────────────────────────────────
     def _on_task_completed(self, task_id: int) -> None:
@@ -606,15 +651,16 @@ class OverlayWindow(QWidget):
         if row is None or getattr(row, "_is_fading", False):
             return
         row._is_fading = True
-        self.points.award_points(task.priority, task.kind)
+        if self.db.complete_task(task_id):  # False = already finished on the phone
+            self.points.award_points(task.priority, task.kind)
         self._update_points_display()
-        self._fade_out_and_delete(row, task_id)
+        self._fade_out(row)
 
     def _on_set_task_time(self, task_id: int, duration_mins: int) -> None:
         self.db.set_task_duration(task_id, duration_mins)
         self._refresh()
 
-    def _fade_out_and_delete(self, row: QWidget, task_id: int) -> None:
+    def _fade_out(self, row: QWidget) -> None:
         """Slow fade, then the row's height collapses so cards below glide up."""
         eff = QGraphicsOpacityEffect(row)
         row.setGraphicsEffect(eff)
@@ -639,7 +685,6 @@ class OverlayWindow(QWidget):
         self._active_animation = group
 
         def on_finished() -> None:
-            self.db.delete_task(task_id)
             row._is_fading = False
             row.setGraphicsEffect(None)
             row.setMaximumHeight(16777215)
@@ -657,15 +702,6 @@ class OverlayWindow(QWidget):
         layout.addWidget(row)
         return row
 
-    @staticmethod
-    def _split_priority(raw: str) -> Tuple[str, int]:
-        """'Title 1' → ('Title', 1); without a trailing 1/2/3 it's medium."""
-        raw = raw.strip()
-        parts = raw.rsplit(" ", 1)
-        if len(parts) == 2 and parts[1] in ("1", "2", "3"):
-            return parts[0].strip(), int(parts[1])
-        return raw, 2
-
     def _toggle_deep_input(self) -> None:
         show = not self.deep_box.isVisible()
         self.deep_box.setVisible(show)
@@ -679,7 +715,7 @@ class OverlayWindow(QWidget):
             fade_in(self.deep_box, duration=DUR_MED)
 
     def _submit_deep_task(self) -> None:
-        title, priority = self._split_priority(self.input_deep.text())
+        title, priority = split_priority(self.input_deep.text())
         if not title:
             return
         start = self.dt_start.dateTime().toPyDateTime()
@@ -695,7 +731,7 @@ class OverlayWindow(QWidget):
         self._refresh()
 
     def _submit_new_task(self) -> None:
-        title, priority = self._split_priority(self.input_new_task.text())
+        title, priority = split_priority(self.input_new_task.text())
         if title:
             self.db.add_task(title, priority)
             self.input_new_task.clear()

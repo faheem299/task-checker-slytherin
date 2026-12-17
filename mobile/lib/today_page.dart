@@ -1,13 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show SignOutScope;
 
 import 'data.dart';
 import 'rules.dart';
+import 'tasks.dart';
 import 'theme.dart';
-
-const _priorityNames = {1: 'High', 2: 'Medium', 3: 'Low'};
-const _priorityColors = {1: terracotta, 2: mustard, 3: teal};
 
 /// Points, tasks and the four daily zikr counters.
 class TodayPage extends StatefulWidget {
@@ -33,23 +32,20 @@ class _TodayPageState extends LoadState<TodayPage> {
 
   @override
   Future<void> fetch() async {
-    const cols = 'id,title,priority,kind,started_at,duration_mins';
-    final r = await Future.wait<dynamic>([
-      db.from('score').select('total').eq('id', 1).maybeSingle(),
-      db.from('tasks').select(cols).eq('kind', 'deep')
-          .order('started_at', ascending: true).order('id', ascending: true),
-      db.from('tasks').select(cols).eq('kind', 'shallow')
-          .order('priority', ascending: true).order('id', ascending: true),
-      db.from('ibadah_definitions').select().order('id', ascending: true),
-      db.from('ibadah_progress').select('ibadah_id,progress').eq('day', isoDay(DateTime.now())),
-    ]);
-    _points = (r[0] as Map?)?['total'] as int? ?? 0;
-    _deep = List.of(r[1]);
-    _shallow = List.of(r[2]);
-    _ibadah = List.of(r[3]);
+    final today = isoDay(DateTime.now());
+    // open tasks, plus planned ones whose day has come
+    const open = 'SELECT id,title,priority,kind,started_at,duration_mins FROM tasks '
+        'WHERE kind = ? AND completed = 0 AND (plan_day IS NULL OR plan_day <= ?)';
+    _points = (await store.rows('SELECT total FROM score WHERE id = 1')).firstOrNull?['total'] as int? ?? 0;
+    _deep = await store.rows('$open ORDER BY started_at, id', ['deep', today]);
+    _shallow = await store.rows('$open ORDER BY priority, id', ['shallow', today]);
+    _ibadah = await store.rows('SELECT * FROM ibadah_definitions ORDER BY id');
     _progress
       ..clear()
-      ..addAll({for (final p in r[4]) p['ibadah_id'] as int: p['progress'] as int});
+      ..addAll({
+        for (final p in await store.rows('SELECT ibadah_id, progress FROM ibadah_progress WHERE day = ?', [today]))
+          p['ibadah_id'] as int: p['progress'] as int
+      });
   }
 
   @override
@@ -63,76 +59,15 @@ class _TodayPageState extends LoadState<TodayPage> {
   // ── Tasks ────────────────────────────────────────────────
   Future<void> _complete(Map<String, dynamic> task) async {
     final pts = taskPoints(task['kind'] as String, task['priority'] as int);
-    final ok = await save(context, () async {
-      final gone = await db.from('tasks').delete().eq('id', task['id']).select('id');
-      if (gone.isNotEmpty) await award(pts); // empty = already completed on the desktop
-    }, done: '${task['title']}  +$pts pts');
+    final ok = await save(context, () => finishTask(task), done: '${task['title']}  +$pts pts');
     if (ok) reload();
-  }
-
-  /// Date picker, then time picker. Null if either is cancelled.
-  Future<DateTime?> _pickDateTime(BuildContext ctx, DateTime value) async {
-    final d = await showDatePicker(
-        context: ctx, initialDate: value, firstDate: DateTime(2020), lastDate: DateTime(2100));
-    if (d == null || !ctx.mounted) return null;
-    final t = await showTimePicker(context: ctx, initialTime: TimeOfDay.fromDateTime(value));
-    return t == null ? null : DateTime(d.year, d.month, d.day, t.hour, t.minute);
   }
 
   /// [kind] is 'deep' or 'shallow' — the section whose + was tapped.
   Future<void> _addTask(String kind) async {
-    final deep = kind == 'deep';
-    final title = TextEditingController();
-    var priority = 2;
-    final now = DateTime.now();
-    var start = DateTime(now.year, now.month, now.day, now.hour + 1); // next full hour
-    var finish = start.add(const Duration(hours: 1));
-    final added = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setDialog) {
-        final valid = !deep || finish.isAfter(start);
-        Widget when(String label, DateTime value, void Function(DateTime) set) => ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(label),
-              trailing: Text(stamp(value.toIso8601String())),
-              onTap: () async {
-                final picked = await _pickDateTime(ctx, value);
-                if (picked != null) setDialog(() => set(picked));
-              },
-            );
-        return AlertDialog(
-          title: Text(deep ? 'New deep work' : 'New shallow work'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: title, autofocus: true, textCapitalization: TextCapitalization.sentences),
-            const SizedBox(height: 16),
-            SegmentedButton<int>(
-              segments: [for (final e in _priorityNames.entries) ButtonSegment(value: e.key, label: Text(e.value))],
-              selected: {priority},
-              onSelectionChanged: (s) => setDialog(() => priority = s.first),
-            ),
-            if (deep) ...[
-              const SizedBox(height: 8),
-              when('Start', start, (v) => start = v),
-              when('Finish', finish, (v) => finish = v),
-              if (!valid) const Text('Finish must be after start', style: TextStyle(color: terracotta)),
-            ],
-          ]),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: valid ? () => Navigator.pop(ctx, true) : null, child: const Text('Add')),
-          ],
-        );
-      }),
-    );
-    if (added != true || title.text.trim().isEmpty || !mounted) return;
-    final row = {
-      'title': title.text.trim(),
-      'priority': priority,
-      'kind': kind,
-      if (deep) 'started_at': start.toIso8601String(),
-      if (deep) 'duration_mins': finish.difference(start).inMinutes,
-    };
-    if (await save(context, () => db.from('tasks').insert(row))) reload();
+    final row = await askTask(context, kind);
+    if (row == null || !mounted) return;
+    if (await save(context, () => store.add('tasks', row))) reload();
   }
 
   // ── Ibadah ───────────────────────────────────────────────
@@ -156,8 +91,7 @@ class _TodayPageState extends LoadState<TodayPage> {
     final target = item['target'] as int;
     final before = _progress[id] ?? 0;
     try {
-      final after = await db.rpc('add_ibadah_progress',
-          params: {'p_ibadah_id': id, 'p_day': isoDay(DateTime.now()), 'p_amount': amount}) as int;
+      final after = await store.addIbadah(id, amount);
       _progress[id] = after;
       if (!mounted) return;
       if (before < target && after >= target) {
@@ -179,12 +113,20 @@ class _TodayPageState extends LoadState<TodayPage> {
   }
 
   Future<void> _signOut() async {
-    if (await confirm(context, 'Sign out of this phone?')) await db.auth.signOut();
+    final waiting = await store.waiting();
+    if (!mounted) return;
+    final question = waiting == 0
+        ? 'Sign out of this phone?'
+        : '$waiting change${waiting == 1 ? '' : 's'} on this phone haven\'t been sent yet and will be lost. Sign out anyway?';
+    if (!await confirm(context, question)) return;
+    await store.clear();
+    await db.auth.signOut(scope: SignOutScope.local); // works offline too
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Today'), actions: [
+          const SyncBadge(),
           IconButton(onPressed: _signOut, icon: const Icon(Icons.logout), tooltip: 'Sign out'),
         ]),
         body: list(() => [
@@ -232,8 +174,8 @@ class _TodayPageState extends LoadState<TodayPage> {
         leading: Checkbox(value: false, onChanged: (_) => _complete(t)),
         title: Text(t['title'] as String),
         subtitle: when == null ? null : Text(when, style: TextStyle(color: overdue ? terracotta : inkSoft)),
-        trailing: Text(_priorityNames[t['priority']] ?? '',
-            style: TextStyle(color: _priorityColors[t['priority']], fontWeight: FontWeight.bold)),
+        trailing: Text(priorityNames[t['priority']] ?? '',
+            style: TextStyle(color: priorityColors[t['priority']], fontWeight: FontWeight.bold)),
       ),
     );
   }

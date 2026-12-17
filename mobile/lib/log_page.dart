@@ -13,7 +13,7 @@ class LogPage extends StatefulWidget {
 }
 
 class _LogPageState extends LoadState<LogPage> {
-  double _balance = 0;
+  num _balance = 0;
   List<Map<String, dynamic>> _recent = [];
   int _pages = 0, _minutes = 0;
   final _amount = TextEditingController(), _label = TextEditingController();
@@ -21,22 +21,17 @@ class _LogPageState extends LoadState<LogPage> {
   @override
   Future<void> fetch() async {
     final today = isoDay(DateTime.now());
-    final r = await Future.wait<dynamic>([
-      db.rpc('money_balance'),
-      db.from('money_log').select().order('created_at', ascending: false).limit(30),
-      db.from('book_pages_log').select('pages').eq('day', today),
-      db.from('work_log').select('minutes').eq('day', today),
-    ]);
-    _balance = (r[0] as num).toDouble();
-    _recent = List.of(r[1]);
-    _pages = (r[2] as List).fold(0, (s, t) => s + (t['pages'] as int));
-    _minutes = (r[3] as List).fold(0, (s, t) => s + (t['minutes'] as int));
+    Future<num> sum(String sql) async => (await store.rows(sql, [today])).first['s'] as num? ?? 0;
+    _balance = (await store.rows('SELECT COALESCE(SUM(amount), 0) AS s FROM money_log')).first['s'] as num? ?? 0;
+    _recent = await store.rows('SELECT * FROM money_log ORDER BY created_at DESC LIMIT 30');
+    _pages = (await sum('SELECT SUM(pages) AS s FROM book_pages_log WHERE day = ?')).toInt();
+    _minutes = (await sum('SELECT SUM(minutes) AS s FROM work_log WHERE day = ?')).toInt();
   }
 
   Future<void> _money(bool income) async {
     final a = double.tryParse(_amount.text.trim());
     if (a == null || a <= 0) return toast(context, 'Enter an amount first.');
-    final ok = await save(context, () => db.from('money_log').insert({
+    final ok = await save(context, () => store.add('money_log', {
           'amount': income ? a : -a,
           'label': _label.text.trim(),
           'created_at': nowIso(),
@@ -49,7 +44,7 @@ class _LogPageState extends LoadState<LogPage> {
 
   Future<void> _deleteMoney(Map<String, dynamic> t) async {
     if (!await confirm(context, 'Delete ${taka(t['amount'] as num)} ${t['label']}?') || !mounted) return;
-    if (await save(context, () => db.from('money_log').delete().eq('id', t['id']))) reload();
+    if (await save(context, () => store.remove('money_log', t['id'] as int))) reload();
   }
 
   Future<void> _logPages() async {
@@ -57,7 +52,7 @@ class _LogPageState extends LoadState<LogPage> {
     if (n == null || n <= 0 || !mounted) return;
     final ok = await save(context, () async {
       final now = DateTime.now();
-      await db.from('book_pages_log').insert({'day': isoDay(now), 'pages': n, 'logged_at': now.toIso8601String()});
+      await store.add('book_pages_log', {'day': isoDay(now), 'pages': n, 'logged_at': now.toIso8601String()});
       await award(pagePoints(n));
     }, done: '+${pagePoints(n)} pts');
     if (ok) reload();
@@ -68,7 +63,7 @@ class _LogPageState extends LoadState<LogPage> {
     if (n == null || n <= 0 || !mounted) return;
     final ok = await save(context, () async {
       final now = DateTime.now();
-      await db.from('work_log').insert({'day': isoDay(now), 'minutes': n, 'logged_at': now.toIso8601String()});
+      await store.add('work_log', {'day': isoDay(now), 'minutes': n, 'logged_at': now.toIso8601String()});
       await award(workPoints(n));
     }, done: '+${workPoints(n)} pts');
     if (ok) reload();
@@ -76,7 +71,7 @@ class _LogPageState extends LoadState<LogPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Log')),
+        appBar: AppBar(title: const Text('Log'), actions: const [SyncBadge()]),
         body: list(() => [
               heading('Reading & work'),
               Card(

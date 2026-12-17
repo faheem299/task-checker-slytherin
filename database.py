@@ -7,8 +7,8 @@
 
 import os
 import time
-from datetime import datetime
-from typing import List, Optional
+from datetime import date, datetime
+from typing import Dict, List, Optional
 
 import psycopg2
 
@@ -122,6 +122,14 @@ class DatabaseManager:
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL "
             "DEFAULT 'shallow' CHECK (kind IN ('deep', 'shallow'));"
         )
+        # planned ahead from the planner: joins the daily list on this day
+        self.connection.execute(
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS plan_day TEXT;")
+        # what the offline phone app needs (client ids, count-once functions)
+        sql_file = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "backend", "offline_sync.sql")
+        with open(sql_file, encoding="utf-8") as f:
+            self.connection.executescript(f.read())
         self.connection.commit()
 
     def _seed_sample_data(self) -> None:
@@ -144,30 +152,66 @@ class DatabaseManager:
         #     )
         #     self.connection.commit()
 
+    _TASK_COLS = ("id, title, priority, completed, duration_mins, "
+                  "started_at, penalty_applied, kind, plan_day")
+
+    @staticmethod
+    def _task(row) -> Task:
+        return Task(
+            id=row[0], title=row[1], priority=row[2],
+            completed=bool(row[3]),
+            duration_mins=row[4],
+            started_at=row[5],
+            penalty_applied=bool(row[6]),
+            kind=row[7],
+            plan_day=row[8]
+        )
+
     def get_top_tasks(self, kind: str = "shallow", limit: int = 10) -> List[Task]:
-        """Top N tasks of one kind: deep by start time, shallow by priority."""
-        order = "started_at ASC" if kind == "deep" else "priority ASC, completed ASC"
+        """Today's open tasks of one kind: deep by start time, shallow by priority.
+        Planned tasks join once their day has come."""
+        order = "started_at ASC" if kind == "deep" else "priority ASC"
         query = f"""
-            SELECT id, title, priority, completed,
-                   duration_mins, started_at, penalty_applied, kind
+            SELECT {self._TASK_COLS}
             FROM tasks
-            WHERE kind = ?
+            WHERE kind = ? AND completed = 0
+              AND (plan_day IS NULL OR plan_day <= ?)
             ORDER BY {order}, id ASC
             LIMIT ?;
         """
-        cursor = self.connection.execute(query, (kind, limit))
-        rows = cursor.fetchall()
-        return [
-            Task(
-                id=row[0], title=row[1], priority=row[2],
-                completed=bool(row[3]),
-                duration_mins=row[4],
-                started_at=row[5],
-                penalty_applied=bool(row[6]),
-                kind=row[7]
-            )
-            for row in rows
-        ]
+        cursor = self.connection.execute(
+            query, (kind, date.today().isoformat(), limit))
+        return [self._task(row) for row in cursor.fetchall()]
+
+    def get_planned_tasks(self, days: List[date]) -> Dict[str, List[Task]]:
+        """Tasks planned for these days, done or not, keyed by 'YYYY-MM-DD'."""
+        keys = [d.isoformat() for d in days]
+        cursor = self.connection.execute(
+            f"SELECT {self._TASK_COLS} FROM tasks "
+            f"WHERE plan_day IN ({','.join('?' * len(keys))}) "
+            f"ORDER BY kind ASC, started_at ASC, priority ASC, id ASC;",
+            keys
+        )
+        result: Dict[str, List[Task]] = {k: [] for k in keys}
+        for row in cursor.fetchall():
+            result[row[8]].append(self._task(row))
+        return result
+
+    def complete_task(self, task_id: int) -> bool:
+        """Marks a task done. True only if this call finished it, so points are
+        awarded once even if the phone finished it at the same moment."""
+        row = self.connection.execute(
+            "UPDATE tasks SET completed = 1 WHERE id = ? AND completed = 0 "
+            "RETURNING id;", (task_id,)
+        ).fetchone()
+        self.connection.commit()
+        return row is not None
+
+    def uncomplete_task(self, task_id: int) -> None:
+        """Un-ticks a task in the planner (points are never taken back)."""
+        self.connection.execute(
+            "UPDATE tasks SET completed = 0 WHERE id = ?;", (task_id,))
+        self.connection.commit()
 
     def toggle_task(self, task_id: int) -> None:
         """
@@ -185,7 +229,8 @@ class DatabaseManager:
 
     def add_task(self, title: str, priority: int = 2,
                  start: Optional[datetime] = None,
-                 finish: Optional[datetime] = None) -> None:
+                 finish: Optional[datetime] = None,
+                 plan_day: Optional[date] = None) -> None:
         """
         Adds a new task. With start and finish it is deep work, otherwise shallow.
 
@@ -193,21 +238,24 @@ class DatabaseManager:
             title:    Task description.
             priority: 1=High, 2=Medium, 3=Low.
             start, finish: deep work window; finish must be at least a minute later.
+            plan_day: from the planner — the day it joins the daily list.
         """
+        day = plan_day.isoformat() if plan_day else None
         if start is None:
             self.connection.execute(
-                "INSERT INTO tasks (title, priority, completed) VALUES (?, ?, 0);",
-                (title, priority)
+                "INSERT INTO tasks (title, priority, completed, plan_day) "
+                "VALUES (?, ?, 0, ?);",
+                (title, priority, day)
             )
         else:
             if finish is None or (finish - start).total_seconds() < 60:
                 raise ValueError("Finish must be after start")
             self.connection.execute(
                 """INSERT INTO tasks (title, priority, completed, kind,
-                                      started_at, duration_mins)
-                   VALUES (?, ?, 0, 'deep', ?, ?);""",
+                                      started_at, duration_mins, plan_day)
+                   VALUES (?, ?, 0, 'deep', ?, ?, ?);""",
                 (title, priority, start.isoformat(),
-                 int((finish - start).total_seconds() // 60))
+                 int((finish - start).total_seconds() // 60), day)
             )
         self.connection.commit()
     def delete_task(self, task_id: int) -> None:

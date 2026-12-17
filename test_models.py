@@ -2,7 +2,7 @@
 # The same labels are checked on the phone in mobile/test/rules_test.dart.
 from datetime import datetime, timedelta
 
-from models import Task
+from models import Task, split_priority
 
 NOW = datetime(2026, 12, 15, 13, 0)  # Tue 15 Dec
 
@@ -36,6 +36,13 @@ def test_shallow_timer_unchanged():
              started_at=(NOW - timedelta(minutes=10)).isoformat())
     assert t.countdown_label(NOW) == "35m left"
     assert t.window_label(NOW) is None
+
+
+def test_split_priority():
+    assert split_priority("Read paper 1") == ("Read paper", 1)
+    assert split_priority("  Read paper  ") == ("Read paper", 2)
+    assert split_priority("Chapter 4") == ("Chapter 4", 2)
+    assert split_priority("3") == ("3", 2)
 
 
 if __name__ == "__main__":

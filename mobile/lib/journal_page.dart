@@ -14,6 +14,7 @@ class JournalPage extends StatelessWidget {
         child: Scaffold(
           appBar: AppBar(
             title: const Text('Journal'),
+            actions: const [SyncBadge()],
             bottom: const TabBar(tabs: [Tab(text: 'Diary'), Tab(text: 'Thoughts')]),
           ),
           body: const TabBarView(children: [_Diary(), _Thoughts()]),
@@ -33,7 +34,7 @@ class _DiaryState extends LoadState<_Diary> {
 
   @override
   Future<void> fetch() async {
-    _entries = await db.from('diary_entries').select().order('created_at', ascending: false).limit(50);
+    _entries = await store.rows('SELECT * FROM diary_entries ORDER BY created_at DESC');
   }
 
   Future<void> _write() async {
@@ -88,7 +89,7 @@ class _ComposeState extends State<_Compose> {
     setState(() => _busy = true);
     final pts = diaryPoints(body);
     final ok = await save(context, () async {
-      await db.from('diary_entries').insert({'title': _title.text.trim(), 'body': body, 'created_at': nowIso()});
+      await store.add('diary_entries', {'title': _title.text.trim(), 'body': body, 'created_at': nowIso()});
       await award(pts);
     }, done: 'Saved  +$pts pts');
     if (!mounted) return;
@@ -142,20 +143,20 @@ class _ThoughtsState extends LoadState<_Thoughts> {
 
   @override
   Future<void> fetch() async {
-    _thoughts = await db.from('thoughts').select().order('created_at', ascending: false);
+    _thoughts = await store.rows('SELECT * FROM thoughts ORDER BY created_at DESC');
   }
 
   Future<void> _add() async {
     final text = _input.text.trim();
     if (text.isEmpty) return;
-    if (await save(context, () => db.from('thoughts').insert({'content': text, 'created_at': nowIso()}))) {
+    if (await save(context, () => store.add('thoughts', {'content': text, 'created_at': nowIso()}))) {
       _input.clear();
       reload();
     }
   }
 
   Future<void> _delete(Map<String, dynamic> t) async {
-    if (await save(context, () => db.from('thoughts').delete().eq('id', t['id']))) reload();
+    if (await save(context, () => store.remove('thoughts', t['id'] as int))) reload();
   }
 
   @override

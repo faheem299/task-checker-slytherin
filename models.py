@@ -1,7 +1,16 @@
 # models.py
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional, Tuple
 from datetime import datetime, timedelta
+
+
+def split_priority(raw: str) -> Tuple[str, int]:
+    """'Title 1' → ('Title', 1); without a trailing 1/2/3 it's medium."""
+    raw = raw.strip()
+    parts = raw.rsplit(" ", 1)
+    if len(parts) == 2 and parts[1] in ("1", "2", "3"):
+        return parts[0].strip(), int(parts[1])
+    return raw, 2
 
 
 @dataclass
@@ -19,6 +28,8 @@ class Task:
         penalty_applied : True if the expired-timer penalty was already deducted.
         kind            : 'deep' or 'shallow'. A deep task's start is started_at
                           and its finish is started_at + duration_mins.
+        plan_day        : 'YYYY-MM-DD' if added from the planner; it joins the
+                          daily list on that day. None = in the list now.
     """
     id: int
     title: str
@@ -28,6 +39,7 @@ class Task:
     started_at: Optional[str] = None
     penalty_applied: bool = False
     kind: str = "shallow"
+    plan_day: Optional[str] = None
 
     def priority_label(self) -> str:
         mapping = {1: "High", 2: "Medium", 3: "Low"}

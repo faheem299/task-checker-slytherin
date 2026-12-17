@@ -25,6 +25,12 @@ void main() {
     expect(pagePoints(12), 120);
   });
 
+  test('new deep work starts at the next full hour, or 09:00 on a planned day', () {
+    expect(defaultStart(DateTime(2026, 12, 15, 13, 20), null), DateTime(2026, 12, 15, 14));
+    expect(defaultStart(DateTime(2026, 12, 15, 23, 5), null), DateTime(2026, 12, 16, 0));
+    expect(defaultStart(DateTime(2026, 12, 15, 13, 20), DateTime(2026, 12, 17)), DateTime(2026, 12, 17, 9));
+  });
+
   // Same cases as test_models.py on the desktop.
   test('deep work labels', () {
     final now = DateTime(2026, 12, 15, 13); // Tue 15 Dec

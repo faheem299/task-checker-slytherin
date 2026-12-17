@@ -39,6 +39,11 @@ String weekLabel(List<DateTime> w) =>
     '${_months[w.first.month - 1]} ${_two(w.first.day)} – '
     '${_months[w.last.month - 1]} ${_two(w.last.day)}, ${w.last.year}';
 
+/// New deep work starts at the next full hour, or at 09:00 on a planned [day].
+DateTime defaultStart(DateTime now, DateTime? day) => day == null
+    ? DateTime(now.year, now.month, now.day, now.hour + 1)
+    : DateTime(day.year, day.month, day.day, 9);
+
 String _clock(DateTime d) => '${_two(d.hour)}:${_two(d.minute)}';
 
 /// '14:00 → 16:30', with dates when not today (models.py window_label).
